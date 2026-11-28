@@ -88,7 +88,7 @@
   /* ================= state ================= */
   const defaults = () => ({
     v: 1, tasks: [], logs: [], habits: [], sessions: [], countdowns: [], notes: [], money: [],
-    settings: { name: '', theme: 'auto', notify: false, digest: '08:00', evening: '21:00', lastDigest: '', lastEvening: '', focus: 25, brk: 5, budget: 0, currency: 'ريال' },
+    settings: { name: '', theme: 'auto', notify: false, digest: '08:00', evening: '21:00', lastDigest: '', lastEvening: '', focus: 25, brk: 5, budget: 0, currency: 'ريال', autoLock: 5, privateNotif: false, toneFocus: 'chime', toneBreak: 'marimba', alarmVol: 0.8 },
     seeded: false, examples: false
   });
   /* Every value read from storage or a backup file is checked and rebuilt field by field,
@@ -102,6 +102,8 @@
   const okDate = v => isDate(v) ? v : '';
   const REMIND_VALS = REMINDS.map(r => r[0]), REPEAT_VALS = REPEATS.map(r => r[0]), COLOR_VALS = NOTE_COLORS.map(c => c[0]);
   const MAX_ITEMS = 20000;
+  const BUILTIN_TONES = [['chime', 'أجراس'], ['marimba', 'ماريمبا'], ['bell', 'جرس هادئ'], ['pulse', 'نبض'], ['classic', 'منبه كلاسيكي'], ['rise', 'شروق']];
+  const okTone = (v, d) => (v === 'none' || BUILTIN_TONES.some(t => t[0] === v) || (typeof v === 'string' && /^c_[A-Za-z0-9]{4,40}$/.test(v))) ? v : d;
   const CLEAN = {
     tasks: x => ({ id: okId(x.id), title: txt(x.title, 140).trim() || 'بدون عنوان', cat: okCat(x.cat), prio: Math.round(nIn(x.prio, 1, 3, 1)), due: okDate(x.due), time: isTime(x.time) ? x.time : '', remind: REMIND_VALS.includes(Number(x.remind)) ? Number(x.remind) : -1, repeat: REPEAT_VALS.includes(x.repeat) ? x.repeat : 'none', notes: txt(x.notes, 2000), done: !!x.done, doneAt: ts(x.doneAt), created: ts(x.created) || Date.now(), notified: !!x.notified, spawned: (typeof x.spawned === 'string' && ID_RE.test(x.spawned)) ? x.spawned : undefined, ex: !!x.ex }),
     logs: x => ({ id: okId(x.id), text: txt(x.text, 200).trim() || 'بدون وصف', cat: okCat(x.cat), mins: Math.round(nIn(x.mins, 0, 1440, 0)), date: okDate(x.date) || today(), created: ts(x.created) || Date.now(), ex: !!x.ex }),
@@ -113,7 +115,7 @@
   };
   const normalize = src => {
     const d = defaults();
-    if (!src || typeof src !== 'object' || Array.isArray(src)) return d;
+    if (!src || typeof src !== 'object' || Array.isArray(src)) src = d;
     const out = { v: 1, seeded: !!src.seeded, examples: !!src.examples };
     for (const k of Object.keys(CLEAN)) {
       const seen = new Set();
@@ -127,7 +129,8 @@
       lastDigest: okDate(i.lastDigest), lastEvening: okDate(i.lastEvening),
       focus: Math.round(nIn(i.focus, 1, 180, ds.focus)), brk: Math.round(nIn(i.brk, 1, 180, ds.brk)),
       budget: Math.round(nIn(i.budget, 0, 1e9, 0) * 100) / 100, currency: txt(i.currency, 10).trim() || ds.currency,
-      autoLock: [0, 1, 5, 15, 60].includes(Number(i.autoLock)) ? Number(i.autoLock) : 5, privateNotif: !!i.privateNotif
+      autoLock: [0, 1, 5, 15, 60].includes(Number(i.autoLock)) ? Number(i.autoLock) : 5, privateNotif: !!i.privateNotif,
+      toneFocus: okTone(i.toneFocus, 'chime'), toneBreak: okTone(i.toneBreak, 'marimba'), alarmVol: Math.round(nIn(i.alarmVol, 0, 1, 0.8) * 100) / 100
     };
     if (i.exBudget) out.settings.exBudget = true;
     return out;
@@ -588,7 +591,16 @@
             <label class="field"><span>مدة التركيز (دقيقة)</span><input id="tFocus" inputmode="numeric" value="${S.settings.focus}" data-pomo="focus"></label>
             <label class="field"><span>مدة الاستراحة (دقيقة)</span><input id="tBreak" inputmode="numeric" value="${S.settings.brk}" data-pomo="brk"></label>
           </div>
-          <p class="hint">${I('bell', 'sm')}${notifOn() ? 'بنرسل لك تنبيه أول ما يخلص الوقت.' : 'فعّل التنبيهات من الإعدادات عشان يوصلك تنبيه لما يخلص الوقت.'}</p>
+          <div class="tone-box">
+            <h3 class="group-h" style="margin:0">${I('bell', 'sm')}صوت المنبه</h3>
+            ${[['toneFocus', 'لما يخلص التركيز'], ['toneBreak', 'لما تخلص الاستراحة']].map(([k, l]) => `<div class="tone-row"><label class="field"><span>${l}</span><select id="${k}" data-tone="${k}">${toneOptions(S.settings[k])}</select></label><button type="button" class="btn sm ghost" data-act="tonePreview" data-k="${k}">${I('play', 'sm')}اسمع</button></div>`).join('')}
+            <label class="field"><span>مستوى الصوت</span><input type="range" id="alarmVol" min="0" max="1" step="0.05" value="${S.settings.alarmVol}" aria-label="مستوى صوت المنبه"></label>
+            <div class="my-tones">
+              <div class="set-row"><div><b>نغماتك</b><small>أضف أي نغمة عندك في الجوال (m4r، m4a، mp3) من تطبيق الملفات</small></div><label class="btn sm primary" for="toneFile">${I('plus', 'sm')}أضف نغمة</label><input type="file" id="toneFile" accept="audio/*,.m4r,.m4a,.mp3,.wav,.aac,.caf" hidden></div>
+              ${myTones.length ? `<div class="tone-chips">${myTones.map(t => `<span class="tone-chip">${I('bell', 'sm')}<b>${esc(t.name)}</b><button type="button" class="icon-btn sm del" data-act="toneDel" data-id="${t.id}" aria-label="حذف ${esc(t.name)}">${I('x', 'sm')}</button></span>`).join('')}</div>` : ''}
+            </div>
+            <p class="hint">${I('phone', 'sm')}المنبه يرن والتطبيق مفتوح قدامك، حتى لو الجوال على الصامت. لو الجوال مقفل يوصلك ${notifOn() ? 'تنبيه' : 'تنبيه (فعّله من الإعدادات)'} بصوت الآيفون العادي.</p>
+          </div>
         </div>
       </section>
       <section class="card s5">
@@ -751,6 +763,8 @@
         </div>
       </section>`;
   };
+
+  const toneOptions = val => `<optgroup label="نغمات التطبيق">${BUILTIN_TONES.map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${l}</option>`).join('')}</optgroup>${myTones.length ? `<optgroup label="نغماتك">${myTones.map(t => `<option value="${t.id}" ${t.id === val ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>` : ''}<option value="none" ${val === 'none' ? 'selected' : ''}>بدون صوت</option>`;
 
   /* ================= forms (modal) ================= */
   let modalSubmit = null, modalDelete = null, lastFocus = null;
@@ -925,6 +939,145 @@
   };
 
   /* ================= timer ================= */
+  /* ================= alarm tones =================
+     Built-in tones are synthesised with Web Audio (no files). The user's own tones are audio files they pick
+     from the phone (Files app); they are decoded in the page and kept in IndexedDB on this device only. */
+  const toneDB = (() => {
+    let p = null;
+    const open = () => p || (p = new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('no-idb')); return; }
+      const r = indexedDB.open('munjez-tones', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('tones', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const run = (mode, fn) => open().then(db => new Promise((res, rej) => {
+      const tx = db.transaction('tones', mode), req = fn(tx.objectStore('tones'));
+      tx.oncomplete = () => res(req ? req.result : undefined); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    }));
+    return { all: () => run('readonly', st => st.getAll()), get: id => run('readonly', st => st.get(id)), put: o => run('readwrite', st => st.put(o)), del: id => run('readwrite', st => st.delete(id)), clear: () => run('readwrite', st => st.clear()) };
+  })();
+  let myTones = []; // [{id, name, size}]
+  const toneBuffers = new Map();
+  const loadMyTones = () => toneDB.all().then(list => {
+    myTones = (list || []).filter(t => t && /^c_[A-Za-z0-9]{4,40}$/.test(t.id)).map(t => ({ id: t.id, name: txt(t.name, 40) || 'نغمة', size: Number(t.size) || 0, created: Number(t.created) || 0 })).sort((a, b) => a.created - b.created);
+    if (booted && !L.locked && cur === 'study') render();
+  }).catch(() => { myTones = []; });
+  const toneName = id => id === 'none' ? 'بدون صوت' : (BUILTIN_TONES.find(t => t[0] === id) || [])[1] || (myTones.find(t => t.id === id) || {}).name || 'أجراس';
+
+  let AC = null, master = null;
+  const audio = () => {
+    if (!AC) {
+      const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
+      try { AC = new C(); master = AC.createGain(); master.connect(AC.destination); } catch (e) { AC = null; return null; }
+    }
+    const vol = Number(S.settings.alarmVol); master.gain.value = isFinite(vol) ? clamp(vol, 0, 1) : 0.8;
+    return AC;
+  };
+  // iPhone only lets a page make sound after a tap, so every tap on the timer "unlocks" audio for later.
+  const unlockAudio = () => {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* plays even on silent */ }
+    const c = audio(); if (!c) return;
+    if (c.state !== 'running') c.resume().catch(() => {});
+    try { const b = c.createBuffer(1, 1, 22050), src = c.createBufferSource(); src.buffer = b; src.connect(master); src.start(0); } catch (e) { /* ignore */ }
+  };
+  const note = (c, out, t, freq, dur, type = 'sine', peak = 0.5, attack = 0.008) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05);
+  };
+  // one phrase of each built-in tone; returns its length in seconds
+  const PHRASES = {
+    chime: (c, o, t) => { [1046.5, 1318.5, 1568, 2093].forEach((f, i) => { note(c, o, t + i * 0.16, f, 1.4, 'sine', 0.32); note(c, o, t + i * 0.16, f * 2.01, 0.6, 'sine', 0.06); }); return 1.9; },
+    marimba: (c, o, t) => { [[784, 0], [988, 0.14], [1175, 0.28], [988, 0.42], [1319, 0.62]].forEach(([f, d]) => { note(c, o, t + d, f, 0.45, 'triangle', 0.42, 0.004); note(c, o, t + d, f * 4, 0.12, 'sine', 0.05, 0.002); }); return 1.5; },
+    bell: (c, o, t) => { [[1, 0.36], [2.76, 0.12], [5.4, 0.05], [8.93, 0.02]].forEach(([m, a]) => note(c, o, t, 523.25 * m, 2.6 / Math.sqrt(m), 'sine', a, 0.005)); return 2.6; },
+    pulse: (c, o, t) => { [0, 0.18, 0.62, 0.8].forEach(d => note(c, o, t + d, 880, 0.12, 'square', 0.12, 0.004)); return 1.5; },
+    classic: (c, o, t) => { for (let i = 0; i < 4; i++) note(c, o, t + i * 0.13, 1000, 0.08, 'square', 0.13, 0.003); return 1.0; },
+    rise: (c, o, t) => { [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => note(c, o, t + i * 0.22, f, 0.9, 'sine', 0.18 + i * 0.05, 0.06)); return 2.2; }
+  };
+  const getBuffer = async id => {
+    if (toneBuffers.has(id)) return toneBuffers.get(id);
+    const rec = await toneDB.get(id); if (!rec || !rec.data) throw new Error('missing');
+    const c = audio(); if (!c) throw new Error('no-audio');
+    const buf = await new Promise((res, rej) => { const pr = c.decodeAudioData(rec.data.slice(0), res, rej); if (pr && pr.catch) pr.catch(rej); });
+    toneBuffers.set(id, buf); return buf;
+  };
+  let ringing = null; // { stop }
+  const stopTone = () => { if (ringing) { const r = ringing; ringing = null; r.stop(); } };
+  // plays a tone; loop=true repeats it until stopped or maxMs
+  const playTone = async (id, { loop = false, maxMs = 30000 } = {}) => {
+    stopTone();
+    if (id === 'none') return false;
+    const c = audio(); if (!c) return false;
+    if (c.state !== 'running') { try { await c.resume(); } catch (e) { /* ignore */ } }
+    const bus = c.createGain(); bus.connect(master);
+    let alive = true, timer = null, src = null;
+    const handle = { stop: () => { alive = false; clearTimeout(timer); try { if (src) src.stop(); } catch (e) { /* ignore */ } const t = c.currentTime; try { bus.gain.setValueAtTime(bus.gain.value, t); bus.gain.linearRampToValueAtTime(0, t + 0.08); } catch (e) { /* ignore */ } setTimeout(() => { try { bus.disconnect(); } catch (e) { /* ignore */ } }, 200); paintRinging(); } };
+    ringing = handle;
+    const endAt = Date.now() + maxMs;
+    if (PHRASES[id]) {
+      const go = () => {
+        if (!alive) return;
+        const len = PHRASES[id](c, bus, c.currentTime + 0.03);
+        if (loop && Date.now() + len * 1000 < endAt) timer = setTimeout(go, len * 1000 + 450);
+        else timer = setTimeout(() => { if (ringing === handle) { ringing = null; paintRinging(); } }, len * 1000 + 100);
+      };
+      go();
+    } else {
+      try {
+        const buf = await getBuffer(id);
+        if (!alive) return false;
+        src = c.createBufferSource(); src.buffer = buf; src.loop = loop; src.connect(bus); src.start();
+        const stopAfter = loop ? maxMs : Math.min(maxMs, buf.duration * 1000);
+        timer = setTimeout(() => { if (ringing === handle) handle.stop(); }, stopAfter);
+      } catch (e) {
+        if (ringing === handle) ringing = null;
+        return playTone('chime', { loop, maxMs });
+      }
+    }
+    paintRinging();
+    return true;
+  };
+  const paintRinging = () => {
+    document.querySelectorAll('[data-act=tonePreview]').forEach(b => { const on = !!ringing && b.dataset.playing === '1'; if (!ringing) b.dataset.playing = ''; b.innerHTML = (ringing && b.dataset.playing === '1') ? I('pause', 'sm') + 'إيقاف' : I('play', 'sm') + 'اسمع'; b.classList.toggle('on', on); });
+    if (!ringing && !$('#alarm').hidden && $('#alarm').dataset.sound === '1') { $('#alarm').dataset.sound = ''; const s = $('#alarmStop'); if (s) s.textContent = 'تمام'; }
+  };
+  const showAlarm = (wasFocus) => {
+    const a = $('#alarm');
+    $('#alarmTitle').textContent = wasFocus ? 'خلص وقت التركيز' : 'خلصت الاستراحة';
+    $('#alarmSub').textContent = wasFocus ? `أحسنت! خذ استراحة ${S.settings.brk} ${S.settings.brk > 10 || S.settings.brk < 3 ? 'دقيقة' : 'دقائق'}.` : 'جاهز للجلسة الجاية؟';
+    $('#alarmNext').textContent = wasFocus ? 'ابدأ الاستراحة' : 'ابدأ التركيز';
+    $('#alarmStop').textContent = 'إيقاف المنبه';
+    a.dataset.sound = '1'; a.hidden = false;
+    $('#alarmStop').focus({ preventScroll: true });
+  };
+  const hideAlarm = () => { stopTone(); $('#alarm').hidden = true; };
+  $('#alarmStop').addEventListener('click', hideAlarm);
+  $('#alarmNext').addEventListener('click', () => { hideAlarm(); unlockAudio(); T.full = durOf(T.mode); tStart(); });
+  const ringAlarm = wasFocus => {
+    showAlarm(wasFocus);
+    playTone(wasFocus ? S.settings.toneFocus : S.settings.toneBreak, { loop: true, maxMs: 30000 }).then(ok => { if (!ok) { $('#alarm').dataset.sound = ''; $('#alarmStop').textContent = 'تمام'; } });
+  };
+  const addToneFile = async file => {
+    if (!file) return;
+    if (!/^audio\//.test(file.type) && !/\.(m4r|m4a|mp3|wav|aac|caf|aif|aiff|ogg|opus|flac)$/i.test(file.name)) { toast('اختر ملف صوت (مثل m4r أو m4a أو mp3)'); return; }
+    if (file.size > 8 * 1024 * 1024) { toast('النغمة كبيرة. اختر ملف أصغر من 8 ميجا'); return; }
+    if (myTones.length >= 12) { toast('وصلت للحد (12 نغمة). احذف وحدة وأضف غيرها'); return; }
+    const c = audio(); if (!c) { toast('هذا المتصفح ما يدعم تشغيل الأصوات'); return; }
+    try {
+      const data = await file.arrayBuffer();
+      const buf = await new Promise((res, rej) => { const pr = c.decodeAudioData(data.slice(0), res, rej); if (pr && pr.catch) pr.catch(rej); });
+      const id = 'c_' + uid().replace(/[^A-Za-z0-9]/g, '');
+      const name = txt(file.name.replace(/\.[^.]+$/, ''), 40).trim() || 'نغمتي';
+      await toneDB.put({ id, name, size: file.size, type: file.type, data, created: Date.now() });
+      toneBuffers.set(id, buf);
+      await loadMyTones();
+      if (S.settings.toneFocus === 'chime' || !myTones.some(t => t.id === S.settings.toneFocus)) S.settings.toneFocus = id;
+      save(); render();
+      toast(`انضافت «${name}» وصارت نغمة نهاية التركيز`);
+    } catch (e) { toast('ما قدرنا نشغّل هذا الملف. جرّب ملف m4a أو mp3'); }
+  };
+
   let T = { mode: 'focus', running: false, endAt: 0, left: 25 * 60, subject: '' };
   try { const t = JSON.parse(localStorage.getItem(TKEY)); if (t && typeof t === 'object') T = Object.assign(T, t); } catch (e) { /* ignore */ }
   const durOf = m => (m === 'break' ? S.settings.brk : S.settings.focus) * 60;
@@ -938,6 +1091,7 @@
   const tMode = m => { if (m !== 'focus' && m !== 'break') return; T.mode = m; T.running = false; T.left = durOf(m); saveT(); if (cur === 'study') render(); else paintTimer(); };
   const tDone = () => {
     const wasFocus = T.mode === 'focus';
+    const fresh = Date.now() - (Number(T.endAt) || 0) < 90000;
     const mins = Math.round((Number(T.full) || durOf('focus')) / 60);
     T.running = false;
     if (wasFocus) {
@@ -954,6 +1108,7 @@
     T.left = durOf(T.mode); T.full = T.left;
     saveT();
     if (booted && !L.locked && (cur === 'study' || cur === 'home')) render(); else paintTimer();
+    if (fresh && booted) ringAlarm(wasFocus);
   };
   const baseTitle = 'منجز';
   const paintTimer = () => {
@@ -1113,7 +1268,7 @@
     },
     preset: el => { const f = $('#mform'); if (f && f.elements.mins) f.elements.mins.value = el.dataset.v; },
     presetName: el => { const f = $('#mform'); if (f && f.elements.name) { f.elements.name.value = el.dataset.v; f.elements.name.focus(); } },
-    tToggle: () => { if (T.running) tPause(); else { T.full = T.left > 0 && T.left < durOf(T.mode) ? (Number(T.full) || durOf(T.mode)) : durOf(T.mode); tStart(); } },
+    tToggle: () => { unlockAudio(); if (T.running) tPause(); else { T.full = T.left > 0 && T.left < durOf(T.mode) ? (Number(T.full) || durOf(T.mode)) : durOf(T.mode); tStart(); } },
     tReset: () => { tReset(); T.full = durOf(T.mode); saveT(); },
     tMode: el => tMode(el.dataset.v),
     enableNotify: () => enableNotify(),
@@ -1133,6 +1288,23 @@
       if (L.key) { try { text = JSON.stringify(await seal(L.key, L.salt, L.iter, L.kind, JSON.stringify(S))); } catch (e) { toast('تعذّر تشفير النسخة الاحتياطية'); return; } }
       if (download(`munjez-backup-${today()}.json`, text, 'application/json')) toast(L.key ? 'نزّلنا نسخة احتياطية مشفّرة' : 'نزّلنا النسخة الاحتياطية');
     },
+    tonePreview: el => {
+      if (ringing && el.dataset.playing === '1') { stopTone(); return; }
+      unlockAudio();
+      document.querySelectorAll('[data-act=tonePreview]').forEach(b => { b.dataset.playing = ''; });
+      el.dataset.playing = '1';
+      playTone(S.settings[el.dataset.k], { loop: false, maxMs: 6000 }).then(ok => { if (!ok) { el.dataset.playing = ''; toast(S.settings[el.dataset.k] === 'none' ? 'اخترت بدون صوت' : 'ما قدرنا نشغّل الصوت'); } paintRinging(); });
+    },
+    toneDel: async el => {
+      const id = el.dataset.id, t = myTones.find(x => x.id === id); if (!t) return;
+      if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.classList.add('armed'); toast(`اضغط مرة ثانية عشان تحذف «${t.name}»`); setTimeout(() => { el.dataset.armed = ''; el.classList.remove('armed'); }, 3500); return; }
+      stopTone();
+      try { await toneDB.del(id); } catch (e) { /* ignore */ }
+      toneBuffers.delete(id);
+      if (S.settings.toneFocus === id) S.settings.toneFocus = 'chime';
+      if (S.settings.toneBreak === id) S.settings.toneBreak = 'marimba';
+      save(); await loadMyTones(); render(); toast(`حُذفت «${t.name}»`);
+    },
     lockSetup: () => lockModal('setup'),
     lockChange: () => lockModal('change'),
     lockOff: () => lockModal('off'),
@@ -1150,6 +1322,7 @@
       const snap = snapshot(); const theme = S.settings.theme;
       S = defaults(); S.seeded = true; S.settings.theme = theme;
       L.key = null; L.salt = null; paintChrome();
+      toneDB.clear().catch(() => {}); toneBuffers.clear(); myTones = [];
       T = { mode: 'focus', running: false, endAt: 0, left: durOf('focus'), subject: '' }; saveT();
       save(); render(); toast('انمسحت كل البيانات', snap);
     }
@@ -1163,6 +1336,7 @@
     if (tfLink) ui.tf = tfLink.dataset.tf;
   });
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('#alarm').hidden) { hideAlarm(); return; }
     if (e.key === 'Escape') { if (!$('#modal').hidden) { closeModal(); return; } if (!$('#sheet').hidden) { closeSheet(); return; } }
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.note[data-act]')) { e.preventDefault(); A.editNote(e.target, e); return; }
     const typing = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
@@ -1195,11 +1369,20 @@
     if (t.id === 'tq') { ui.q = t.value; const l = $('#taskList'); if (l) l.innerHTML = taskListHTML(); }
     else if (t.id === 'nq') { ui.nq = t.value; const l = $('#notesList'); if (l) l.innerHTML = notesHTML(); }
     else if (t.id === 'tSubject') { T.subject = t.value.slice(0, 60); saveT(); }
+    else if (t.id === 'alarmVol') { S.settings.alarmVol = clamp(Number(t.value) || 0, 0, 1); if (master) master.gain.value = S.settings.alarmVol; save(); }
     else if (t.closest && t.closest('.field.bad')) t.closest('.field.bad').classList.remove('bad');
   });
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.name === 'qcat') { ui.qcat = t.value; return; }
+    if (t.dataset && t.dataset.tone) {
+      const k = t.dataset.tone; S.settings[k] = okTone(t.value, k === 'toneFocus' ? 'chime' : 'marimba'); save();
+      unlockAudio(); const b = t.closest('.tone-row').querySelector('[data-act=tonePreview]');
+      document.querySelectorAll('[data-act=tonePreview]').forEach(x => { x.dataset.playing = ''; }); b.dataset.playing = '1';
+      playTone(S.settings[k], { loop: false, maxMs: 6000 }).then(() => paintRinging());
+      return;
+    }
+    if (t.id === 'toneFile') { const f = t.files && t.files[0]; t.value = ''; unlockAudio(); addToneFile(f); return; }
     if (t.name === 'kind' && t.closest('#mform')) { A.pinKind({ dataset: { v: t.value } }); return; }
     if (t.dataset && t.dataset.set) {
       const k = t.dataset.set; let v = t.value;
@@ -1342,6 +1525,7 @@
     const b = e.currentTarget;
     if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'متأكد؟ كل شي بينمسح. اضغط مرة ثانية'; return; }
     try { [KEY, TKEY, GKEY, THEME_KEY].forEach(k => localStorage.removeItem(k)); } catch (ex) { /* ignore */ }
+    try { indexedDB.deleteDatabase('munjez-tones'); } catch (ex) { /* ignore */ }
     location.reload();
   });
 
@@ -1459,6 +1643,7 @@
   const start = () => {
     if (booted) return;
     booted = true;
+    loadMyTones();
     if (!S.seeded) seed();
     applyTheme();
     route();

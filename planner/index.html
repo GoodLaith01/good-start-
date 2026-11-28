@@ -70,6 +70,16 @@
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
+  <div class="alarm" id="alarm" hidden role="alertdialog" aria-modal="true" aria-labelledby="alarmTitle">
+    <div class="alarm-card glass">
+      <div class="alarm-ic"><svg class="ic"><use href="#i-bell"/></svg></div>
+      <h2 id="alarmTitle">خلص الوقت</h2>
+      <p id="alarmSub"></p>
+      <button type="button" class="btn primary block lg" id="alarmStop">إيقاف المنبه</button>
+      <button type="button" class="btn ghost block" id="alarmNext">ابدأ الاستراحة</button>
+    </div>
+  </div>
+
   <div class="lock" id="lock" hidden>
     <form class="lock-card glass" id="lockForm" autocomplete="off" novalidate>
       <div class="lock-ic"><svg class="ic"><use href="#i-lock"/></svg></div>
