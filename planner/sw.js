@@ -1,6 +1,6 @@
 // Munjez service worker: works offline and opens the app when a reminder is tapped.
-const CACHE = 'munjez-v1';
-const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
+const CACHE = 'munjez-v2';
+const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'theme.js', 'manifest.webmanifest', 'fonts/alexandria-arabic.woff2', 'fonts/alexandria-latin.woff2', 'fonts/readex-arabic.woff2', 'fonts/readex-latin.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -6,6 +6,11 @@
    TYPE Alexandria for titles and figures, Readex Pro for text
    LAYOUT laptop: glass sidebar at the start + 12-column card grid; phone: stacked cards + floating glass tab bar */
 
+@font-face { font-family: "Alexandria"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(fonts/alexandria-arabic.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: "Alexandria"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(fonts/alexandria-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD; }
+@font-face { font-family: "Readex Pro"; font-style: normal; font-weight: 300 700; font-display: swap; src: url(fonts/readex-arabic.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: "Readex Pro"; font-style: normal; font-weight: 300 700; font-display: swap; src: url(fonts/readex-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD; }
+
 :root {
   --font: "Readex Pro", "SF Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
   --display: "Alexandria", "Readex Pro", "SF Arabic", system-ui, sans-serif;
@@ -93,8 +98,8 @@ button { cursor: pointer; }
 h1, h2, h3, p { margin: 0; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.bg {
-  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+.bg { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+.bg, .lock {
   background:
     radial-gradient(55vmax 45vmax at 88% 0%, var(--blob1), transparent 64%),
     radial-gradient(45vmax 40vmax at 0% 30%, var(--blob2), transparent 64%),
@@ -240,7 +245,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 
 /* ---------- cards ---------- */
 .card { border-radius: var(--r); padding: 22px; }
-.card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; min-height: 36px; }
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; min-height: 36px; flex-wrap: wrap; }
 .card-h h2 { font-size: 16.5px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
 .card-h h2 .ic { width: 32px; height: 32px; padding: 7px; border-radius: 11px; background: var(--accent-soft); }
 .card-h h2 .ic { color: var(--accent); }
@@ -446,7 +451,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .set-row > div:first-child { flex: 1 1 220px; }
 .set-row b { display: block; font-size: 15px; }
 .set-row small { color: var(--muted); font-size: 13px; display: block; }
-.status { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 99px; font-size: 13px; font-weight: 700; }
+.status { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 99px; font-size: 13px; font-weight: 700; }
 .status.ok { background: color-mix(in srgb, var(--personal) 15%, transparent); color: var(--personal); }
 .status.no { background: color-mix(in srgb, var(--danger) 13%, transparent); color: var(--danger); }
 .status.wait { background: var(--track); color: var(--muted); }
@@ -519,3 +524,32 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
   :root[data-theme=light] .glass, :root[data-theme=light] .card { background: rgba(255, 255, 255, .92); }
   :root[data-theme=dark] .glass, :root[data-theme=dark] .card { background: rgba(24, 27, 33, .95); }
 }
+
+/* ---------- security ---------- */
+.lock { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: max(20px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); overflow-y: auto; }
+.lock-card { width: min(400px, 100%); border-radius: 30px; padding: 30px 24px 22px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; animation: pop .25s cubic-bezier(.2, .8, .2, 1); }
+.lock-card.shake { animation: shake .35s; }
+.lock-ic { width: 68px; height: 68px; border-radius: 22px; display: grid; place-items: center; background: var(--btn); color: var(--btn-ink); box-shadow: 0 14px 30px -12px rgba(0, 0, 0, .45); margin-bottom: 4px; }
+.lock-ic .ic { width: 30px; height: 30px; }
+.lock-card h2 { font-size: 24px; font-weight: 600; }
+.lock-card > p { color: var(--muted); font-size: 15px; }
+.lock-pin { text-align: center; font-size: 24px !important; letter-spacing: .3em; height: 58px; margin-top: 6px; direction: ltr; }
+.lock-pin::placeholder { letter-spacing: .3em; }
+.lock-err { min-height: 22px; color: var(--danger); font-size: 14px; font-weight: 500; }
+.lock-link { border: 0; background: none; color: var(--accent); font-size: 14px; font-weight: 600; padding: 6px; }
+.lock-forgot { display: flex; flex-direction: column; gap: 10px; font-size: 14px; color: var(--muted); }
+body.is-locked { overflow: hidden; }
+body.is-locked .app, body.is-locked .tabbar { visibility: hidden; }
+.sec-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+@media (max-width: 899px) { .sec-grid { grid-template-columns: minmax(0, 1fr); } }
+.shield { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.shield li { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 16px; background: var(--glass-2); border: 1px solid var(--line-2); }
+.shield li > span { width: 28px; height: 28px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--track); color: var(--faint); }
+.shield li.on > span { background: color-mix(in srgb, var(--personal) 16%, transparent); color: var(--personal); }
+.shield b { display: block; font-size: 14.5px; }
+.shield small { color: var(--muted); font-size: 13px; }
+.switch-row { cursor: pointer; }
+.switch { -webkit-appearance: none; appearance: none; width: 52px; height: 32px; border-radius: 99px; background: var(--track); border: 1px solid var(--field-line); position: relative; cursor: pointer; flex: none; transition: background .2s; margin: 0; }
+.switch::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .25); transition: inset-inline-start .2s; }
+.switch:checked { background: var(--personal); border-color: var(--personal); }
+.switch:checked::after { inset-inline-start: 23px; }

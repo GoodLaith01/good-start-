@@ -91,23 +91,86 @@
     settings: { name: '', theme: 'auto', notify: false, digest: '08:00', evening: '21:00', lastDigest: '', lastEvening: '', focus: 25, brk: 5, budget: 0, currency: 'ريال' },
     seeded: false, examples: false
   });
-  const normalize = s => {
-    const d = defaults();
-    if (!s || typeof s !== 'object') return d;
-    for (const k of Object.keys(d)) {
-      if (k === 'settings') s.settings = Object.assign(d.settings, (s.settings && typeof s.settings === 'object') ? s.settings : {});
-      else if (Array.isArray(d[k])) { if (!Array.isArray(s[k])) s[k] = []; s[k] = s[k].filter(x => x && typeof x === 'object' && x.id); }
-      else if (s[k] === undefined) s[k] = d[k];
-    }
-    s.habits.forEach(h => { if (!h.days || typeof h.days !== 'object') h.days = {}; });
-    return s;
+  /* Every value read from storage or a backup file is checked and rebuilt field by field,
+     so a tampered file can never put markup, scripts or odd types into the page. */
+  const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+  const txt = (v, max) => (typeof v === 'string' ? v : v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').slice(0, max);
+  const nIn = (v, a, b, d) => { const n = Number(v); return isFinite(n) ? clamp(n, a, b) : d; };
+  const ts = v => { const n = Number(v); return isFinite(n) && n > 0 && n < 4102444800000 ? n : null; };
+  const okId = v => (typeof v === 'string' && ID_RE.test(v)) ? v : uid();
+  const okCat = v => CATS[v] ? v : 'personal';
+  const okDate = v => isDate(v) ? v : '';
+  const REMIND_VALS = REMINDS.map(r => r[0]), REPEAT_VALS = REPEATS.map(r => r[0]), COLOR_VALS = NOTE_COLORS.map(c => c[0]);
+  const MAX_ITEMS = 20000;
+  const CLEAN = {
+    tasks: x => ({ id: okId(x.id), title: txt(x.title, 140).trim() || 'بدون عنوان', cat: okCat(x.cat), prio: Math.round(nIn(x.prio, 1, 3, 1)), due: okDate(x.due), time: isTime(x.time) ? x.time : '', remind: REMIND_VALS.includes(Number(x.remind)) ? Number(x.remind) : -1, repeat: REPEAT_VALS.includes(x.repeat) ? x.repeat : 'none', notes: txt(x.notes, 2000), done: !!x.done, doneAt: ts(x.doneAt), created: ts(x.created) || Date.now(), notified: !!x.notified, spawned: (typeof x.spawned === 'string' && ID_RE.test(x.spawned)) ? x.spawned : undefined, ex: !!x.ex }),
+    logs: x => ({ id: okId(x.id), text: txt(x.text, 200).trim() || 'بدون وصف', cat: okCat(x.cat), mins: Math.round(nIn(x.mins, 0, 1440, 0)), date: okDate(x.date) || today(), created: ts(x.created) || Date.now(), ex: !!x.ex }),
+    habits: x => { const days = {}; if (x.days && typeof x.days === 'object') Object.keys(x.days).slice(0, 4000).forEach(k => { if (isDate(k) && x.days[k]) days[k] = true; }); return { id: okId(x.id), name: txt(x.name, 60).trim() || 'عادة', days, created: ts(x.created) || Date.now(), ex: !!x.ex }; },
+    sessions: x => ({ id: okId(x.id), date: okDate(x.date) || today(), mins: Math.round(nIn(x.mins, 0, 600, 0)), subject: txt(x.subject, 60), at: ts(x.at), ex: !!x.ex }),
+    countdowns: x => ({ id: okId(x.id), title: txt(x.title, 80).trim() || 'موعد', date: okDate(x.date) || today(), cat: okCat(x.cat), n0: !!x.n0, n1: !!x.n1, created: ts(x.created) || Date.now(), ex: !!x.ex }),
+    notes: x => ({ id: okId(x.id), text: txt(x.text, 5000), color: COLOR_VALS.includes(x.color) ? x.color : 'none', pinned: !!x.pinned, updated: ts(x.updated) || Date.now(), ex: !!x.ex }),
+    money: x => ({ id: okId(x.id), type: x.type === 'in' ? 'in' : 'out', amount: Math.round(nIn(x.amount, 0, 1e9, 0) * 100) / 100, label: txt(x.label, 80), cat: MONEY_CATS.includes(x.cat) ? x.cat : 'أخرى', date: okDate(x.date) || today(), created: ts(x.created) || Date.now(), ex: !!x.ex })
   };
-  let S;
-  try { S = normalize(JSON.parse(localStorage.getItem(KEY))); } catch (e) { S = defaults(); }
-  let saveWarned = false;
+  const normalize = src => {
+    const d = defaults();
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return d;
+    const out = { v: 1, seeded: !!src.seeded, examples: !!src.examples };
+    for (const k of Object.keys(CLEAN)) {
+      const seen = new Set();
+      out[k] = (Array.isArray(src[k]) ? src[k] : []).slice(0, MAX_ITEMS).filter(x => x && typeof x === 'object' && !Array.isArray(x)).map(CLEAN[k]).filter(x => !seen.has(x.id) && seen.add(x.id));
+    }
+    out.tasks.forEach(t => { if (t.spawned === undefined) delete t.spawned; });
+    const i = (src.settings && typeof src.settings === 'object') ? src.settings : {}, ds = d.settings;
+    out.settings = {
+      name: txt(i.name, 30).trim(), theme: ['auto', 'light', 'dark'].includes(i.theme) ? i.theme : 'auto', notify: !!i.notify,
+      digest: i.digest === '' || isTime(i.digest) ? (i.digest ?? ds.digest) : ds.digest, evening: i.evening === '' || isTime(i.evening) ? (i.evening ?? ds.evening) : ds.evening,
+      lastDigest: okDate(i.lastDigest), lastEvening: okDate(i.lastEvening),
+      focus: Math.round(nIn(i.focus, 1, 180, ds.focus)), brk: Math.round(nIn(i.brk, 1, 180, ds.brk)),
+      budget: Math.round(nIn(i.budget, 0, 1e9, 0) * 100) / 100, currency: txt(i.currency, 10).trim() || ds.currency,
+      autoLock: [0, 1, 5, 15, 60].includes(Number(i.autoLock)) ? Number(i.autoLock) : 5, privateNotif: !!i.privateNotif
+    };
+    if (i.exBudget) out.settings.exBudget = true;
+    return out;
+  };
+
+  /* ---------- encryption at rest (AES-256-GCM, key from the lock code via PBKDF2-SHA256) ---------- */
+  const THEME_KEY = 'munjez:theme', GKEY = 'munjez:guard', SEAL = 'mz-aes-gcm', KDF_ITER = 600000;
+  const canCrypto = !!(window.crypto && crypto.subtle && window.isSecureContext !== false);
+  const b64e = u8 => { let str = ''; for (let i = 0; i < u8.length; i += 0x8000) str += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(str); };
+  const b64d = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+  const isSealed = o => !!o && typeof o === 'object' && o.__enc === SEAL && typeof o.ct === 'string' && typeof o.iv === 'string' && typeof o.salt === 'string';
+  const pinNorm = p => String(p || '').normalize('NFKC').replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/[۰-۹]/g, c => c.charCodeAt(0) - 1776);
+  const deriveKey = async (pin, salt, iter) => {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pinNorm(pin)), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  };
+  const seal = async (key, salt, iter, kind, json) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(json));
+    return { __enc: SEAL, v: 1, kdf: 'PBKDF2-SHA256', iter, kind, salt: b64e(salt), iv: b64e(iv), ct: b64e(new Uint8Array(ct)) };
+  };
+  const unseal = async (key, blob) => JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(blob.iv) }, key, b64d(blob.ct))));
+  const blobIter = b => Math.round(nIn(b.iter, 100000, 5000000, KDF_ITER));
+  const L = { key: null, salt: null, iter: KDF_ITER, kind: 'num', locked: false, needKey: false };
+  const readRaw = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } };
+
+  let S = defaults(), sealedAtBoot = null, booted = false;
+  { const raw = readRaw(); if (isSealed(raw)) { sealedAtBoot = raw; L.needKey = true; } else S = normalize(raw); }
+  let saveWarned = false, saveGen = 0, saveChain = Promise.resolve();
+  const writeRaw = str => {
+    try { localStorage.setItem(KEY, str); return true; }
+    catch (e) { if (!saveWarned) { saveWarned = true; toast('تعذّر الحفظ في هذا المتصفح. جرّب تفتحه من سفاري أو كروم بدون التصفح الخفي.'); } return false; }
+  };
   const save = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); }
-    catch (e) { if (!saveWarned) { saveWarned = true; toast('تعذّر الحفظ في هذا المتصفح. جرّب تفتحه من سفاري أو كروم بدون التصفح الخفي.'); } }
+    if (L.needKey) return; // never overwrite encrypted data we can't read
+    try { localStorage.setItem(THEME_KEY, S.settings.theme); } catch (e) { /* ignore */ }
+    const gen = ++saveGen, json = JSON.stringify(S);
+    if (!L.key) { writeRaw(json); return; }
+    const { key, salt, iter, kind } = L;
+    saveChain = saveChain.then(async () => {
+      const blob = await seal(key, salt, iter, kind, json);
+      if (gen === saveGen) writeRaw(JSON.stringify(blob));
+    }).catch(() => { if (!saveWarned) { saveWarned = true; toast('تعذّر تشفير البيانات وحفظها.'); } });
   };
   const snapshot = () => JSON.stringify(S);
   const restore = snap => { S = normalize(JSON.parse(snap)); save(); applyTheme(); render(); };
@@ -176,6 +239,7 @@
   }
   const notify = async (title, body, tag) => {
     if (!notifOn()) return false;
+    if (S.settings.privateNotif && tag && /^(task|cd|digest|evening)/.test(tag)) { title = 'منجز'; body = 'عندك تذكير جديد. افتح التطبيق عشان تشوف التفاصيل.'; }
     const opts = { body, tag: tag || undefined, lang: 'ar', dir: 'rtl', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { url: location.href.split('#')[0] } };
     if (tag) opts.renotify = true;
     try {
@@ -199,6 +263,7 @@
   };
 
   const checkReminders = () => {
+    if (!booted || L.needKey) return;
     const now = Date.now(), td = today(), nm = nowMin(), s = S.settings;
     let changed = false;
     for (const t of S.tasks) {
@@ -620,7 +685,33 @@
     const st = notifState(), s = S.settings;
     const status = st === 'granted' && s.notify ? '<span class="status ok">' + I('check', 'sm') + 'مفعّلة</span>' : st === 'denied' ? '<span class="status no">مقفلة من المتصفح</span>' : st === 'unsupported' ? '<span class="status wait">غير مدعومة هنا</span>' : '<span class="status wait">غير مفعّلة</span>';
     const upcoming = S.tasks.filter(t => !t.done && isDate(t.due) && t.remind >= 0 && (t.repeat !== 'none' || t.due >= today()));
+    const lockOn = !!L.key;
+    const shield = [
+      [lockOn, 'تشفير بياناتك بالرمز (AES-256)', lockOn ? 'محد يقدر يقرأ مهامك وملاحظاتك بدون الرمز، حتى لو فتح ملفات المتصفح.' : 'يشتغل أول ما تفعّل القفل.'],
+      [true, 'بياناتك ما تطلع من جهازك', 'ما فيه حسابات ولا خوادم، ولا شي ينرسل لأي جهة.'],
+      [true, 'منع أي كود خارجي', 'سياسة أمان تسمح بس بملفات التطبيق نفسه، حتى الخطوط محفوظة داخله.'],
+      [true, 'منع عرض التطبيق داخل مواقع ثانية', 'يحميك من صفحات تحاول تخدعك بنسخة مزيفة.'],
+      [true, 'فحص الملفات المستوردة', 'أي نسخة احتياطية تنفحص حقل حقل قبل ما تدخل.']
+    ];
     return `
+      <section class="card s12">
+        <div class="card-h"><h2>${I('shield')}الحماية والخصوصية</h2>${lockOn ? '<span class="status ok">' + I('lock', 'sm') + 'القفل مفعّل</span>' : '<span class="status wait">القفل غير مفعّل</span>'}</div>
+        <div class="sec-grid">
+          <div class="set-list">
+            ${!canCrypto ? `<div class="callout">${I('shield', 'lg')}<p>هذا المتصفح ما يدعم التشفير هنا. افتح التطبيق من رابطه (https) في سفاري أو كروم.</p></div>` : lockOn ? `
+              <div class="set-row"><div><b>القفل التلقائي</b><small>يقفل التطبيق بعد ما تتركه</small></div><select class="inp" style="width:auto;min-width:170px" id="setAutoLock" data-set="autoLock">${options([[0, 'فورًا لما تطلع منه'], [1, 'بعد دقيقة'], [5, 'بعد 5 دقائق'], [15, 'بعد 15 دقيقة'], [60, 'بعد ساعة']], s.autoLock)}</select></div>
+              <div class="set-row"><div><b>رمز القفل</b><small>${L.kind === 'text' ? 'كلمة مرور' : 'رمز أرقام'}</small></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm primary" data-act="lockNow">${I('lock', 'sm')}اقفل الآن</button><button class="btn sm ghost" data-act="lockChange">تغيير الرمز</button><button class="btn sm ghost danger" data-act="lockOff">إلغاء القفل</button></div></div>
+            ` : `
+              <p style="font-size:14px;color:var(--muted)">حط رمز يقفل التطبيق ويشفّر كل بياناتك. بدون الرمز محد يقدر يفتحه ولا يقرأ شي منه.</p>
+              <button class="btn primary" data-act="lockSetup">${I('lock')}فعّل قفل التطبيق</button>
+            `}
+            <hr class="sep">
+            <label class="set-row switch-row"><div><b>إخفاء التفاصيل في التنبيهات</b><small>تنبيهات شاشة القفل ما تعرض اسم المهمة</small></div><input type="checkbox" class="switch" id="setPrivate" data-set="privateNotif" ${s.privateNotif ? 'checked' : ''}></label>
+            ${lockOn ? `<p class="hint">${I('sparkle', 'sm')}لو نسيت الرمز ما فيه طريقة ترجع البيانات، هذا معنى التشفير. خذ نسخة احتياطية (تنحفظ مشفّرة بنفس الرمز).</p>` : ''}
+          </div>
+          <ul class="shield">${shield.map(([on, t, d]) => `<li class="${on ? 'on' : ''}"><span>${I(on ? 'check' : 'lock', 'sm')}</span><div><b>${t}</b><small>${d}</small></div></li>`).join('')}</ul>
+        </div>
+      </section>
       <section class="card s6">
         <div class="card-h"><h2>${I('bell')}التنبيهات على جوالك</h2>${status}</div>
         <div class="set-list">
@@ -654,7 +745,7 @@
         <div class="card-h"><h2>${I('settings')}بياناتك</h2></div>
         <div class="set-list">
           <p style="font-size:14px;color:var(--muted)">كل بياناتك محفوظة في جهازك أنت بس، ما تنرسل لأي مكان. خذ نسخة احتياطية بين فترة وفترة، وتقدر ترجعها على أي جهاز.</p>
-          <div class="set-row"><div><b>نسخة احتياطية</b><small>ملف فيه كل مهامك وسجلك وعاداتك وملاحظاتك</small></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="backup">${I('download', 'sm')}تنزيل</button><label class="btn sm ghost" for="importFile">${I('upload', 'sm')}استرجاع</label><input type="file" id="importFile" accept="application/json,.json" hidden></div></div>
+          <div class="set-row"><div><b>نسخة احتياطية</b><small>${L.key ? 'ملف مشفّر بنفس رمز القفل' : 'ملف فيه كل مهامك وسجلك وعاداتك وملاحظاتك (غير مشفّر، احفظه في مكان آمن)'}</small></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="backup">${I('download', 'sm')}تنزيل</button><label class="btn sm ghost" for="importFile">${I('upload', 'sm')}استرجاع</label><input type="file" id="importFile" accept="application/json,.json" hidden></div></div>
           ${S.examples ? `<div class="set-row"><div><b>البيانات التجريبية</b><small>امسح الأمثلة وخل بياناتك بس</small></div><button class="btn sm ghost" data-act="clearExamples">امسح الأمثلة</button></div>` : ''}
           <div class="set-row"><div><b>مسح كل شي</b><small>يحذف كل البيانات من هذا الجهاز</small></div><button class="btn sm ghost danger" data-act="wipe">${I('trash', 'sm')}مسح الكل</button></div>
         </div>
@@ -862,7 +953,7 @@
     }
     T.left = durOf(T.mode); T.full = T.left;
     saveT();
-    if (cur === 'study' || cur === 'home') render(); else paintTimer();
+    if (booted && !L.locked && (cur === 'study' || cur === 'home')) render(); else paintTimer();
   };
   const baseTitle = 'منجز';
   const paintTimer = () => {
@@ -925,6 +1016,7 @@
     $('#themeBtn').setAttribute('aria-label', dark ? 'الوضع النهاري' : 'الوضع الليلي');
     $('#bellBtn').innerHTML = I(notifOn() ? 'bell' : 'bell-off');
     $('#bellBtn').classList.toggle('on', notifOn());
+    $('#lockTopBtn').hidden = !L.key;
     const add = ADD[cur]; const ab = $('#addBtn');
     ab.hidden = !add;
     if (add) { ab.innerHTML = I('plus') + `<span class="lbl">${add[0]}</span>`; ab.setAttribute('aria-label', add[0]); }
@@ -944,6 +1036,7 @@
     }
   };
   const route = () => {
+    if (!booted) return;
     const h = location.hash.replace('#', '');
     const next = VIEWS[h] ? h : 'home';
     const changed = next !== cur;
@@ -1035,7 +1128,16 @@
       if (!tasks.length && !cds.length) { toast('ما فيه مهام بتذكير أو مواعيد قادمة للحين'); return; }
       if (download('munjez-reminders.ics', buildICS(tasks, cds), 'text/calendar;charset=utf-8')) toast('افتح الملف وبتنضاف كلها لتقويمك');
     },
-    backup: () => { if (download(`munjez-backup-${today()}.json`, JSON.stringify(S, null, 2), 'application/json')) toast('نزّلنا النسخة الاحتياطية'); },
+    backup: async () => {
+      let text = JSON.stringify(S, null, 2);
+      if (L.key) { try { text = JSON.stringify(await seal(L.key, L.salt, L.iter, L.kind, JSON.stringify(S))); } catch (e) { toast('تعذّر تشفير النسخة الاحتياطية'); return; } }
+      if (download(`munjez-backup-${today()}.json`, text, 'application/json')) toast(L.key ? 'نزّلنا نسخة احتياطية مشفّرة' : 'نزّلنا النسخة الاحتياطية');
+    },
+    lockSetup: () => lockModal('setup'),
+    lockChange: () => lockModal('change'),
+    lockOff: () => lockModal('off'),
+    lockNow: () => lockNow(),
+    pinKind: el => { const f = $('#mform'); if (!f) return; ['pin', 'pin2'].forEach(n => { if (f.elements[n]) f.elements[n].inputMode = el.dataset.v === 'num' ? 'numeric' : 'text'; }); },
     install: async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* ignore */ } installEvt = null; render(); },
     clearExamples: () => {
       const snap = snapshot();
@@ -1047,6 +1149,7 @@
       if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.innerHTML = I('trash', 'sm') + 'متأكد؟ اضغط مرة ثانية'; setTimeout(() => { if (document.contains(el)) { el.dataset.armed = ''; el.innerHTML = I('trash', 'sm') + 'مسح الكل'; } }, 4000); return; }
       const snap = snapshot(); const theme = S.settings.theme;
       S = defaults(); S.seeded = true; S.settings.theme = theme;
+      L.key = null; L.salt = null; paintChrome();
       T = { mode: 'focus', running: false, endAt: 0, left: durOf('focus'), subject: '' }; saveT();
       save(); render(); toast('انمسحت كل البيانات', snap);
     }
@@ -1097,8 +1200,11 @@
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.name === 'qcat') { ui.qcat = t.value; return; }
+    if (t.name === 'kind' && t.closest('#mform')) { A.pinKind({ dataset: { v: t.value } }); return; }
     if (t.dataset && t.dataset.set) {
       const k = t.dataset.set; let v = t.value;
+      if (k === 'privateNotif') { S.settings.privateNotif = !!t.checked; save(); toast(t.checked ? 'التنبيهات بتطلع بدون تفاصيل' : 'التنبيهات بتعرض اسم المهمة'); return; }
+      if (k === 'autoLock') { S.settings.autoLock = [0, 1, 5, 15, 60].includes(Number(v)) ? Number(v) : 5; save(); toast('انحفظ'); return; }
       if (k === 'digest' || k === 'evening') { if (v && !isTime(v)) return; S.settings[k] = v; if (v && nowMin() >= toMin(v)) S.settings[k === 'digest' ? 'lastDigest' : 'lastEvening'] = today(); }
       else if (k === 'name') S.settings.name = v.trim().slice(0, 30);
       else if (k === 'currency') S.settings.currency = v.trim().slice(0, 10) || 'ريال';
@@ -1118,22 +1224,175 @@
       if (file.size > 10 * 1024 * 1024) { toast('الملف كبير جدًا'); t.value = ''; return; }
       const r = new FileReader();
       r.onload = () => {
-        try {
-          const data = JSON.parse(r.result);
-          if (!data || typeof data !== 'object' || !Array.isArray(data.tasks)) throw new Error('bad');
-          const snap = snapshot();
-          S = normalize(data); S.seeded = true;
-          save(); applyTheme(); render(); toast('رجّعنا بياناتك من النسخة الاحتياطية', snap);
-        } catch (err) { toast('هذا الملف مو نسخة احتياطية من منجز'); }
         t.value = '';
+        let data;
+        try { data = JSON.parse(r.result); } catch (err) { toast('هذا الملف مو نسخة احتياطية من منجز'); return; }
+        const apply = obj => {
+          if (!obj || typeof obj !== 'object' || !Array.isArray(obj.tasks)) { toast('هذا الملف مو نسخة احتياطية من منجز'); return; }
+          const snap = snapshot();
+          S = normalize(obj); S.seeded = true;
+          save(); applyTheme(); render(); toast('رجّعنا بياناتك من النسخة الاحتياطية', snap);
+        };
+        if (!isSealed(data)) { apply(data); return; }
+        if (!canCrypto) { toast('هذا المتصفح ما يقدر يفك تشفير الملف'); return; }
+        openModal('نسخة احتياطية مشفّرة', `<form id="mform" data-form="modal" novalidate autocomplete="off">
+          <p class="hint">${I('lock', 'sm')}هذي النسخة مشفّرة. اكتب الرمز اللي كان مستخدم وقت ما نزّلتها.</p>
+          <label class="field"><span>الرمز</span><input name="pin" type="password" inputmode="${data.kind === 'text' ? 'text' : 'numeric'}" autocomplete="off" maxlength="64"></label>
+          ${actions(false)}
+        </form>`, (fd, form) => {
+          const btn = form.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'جاري فك التشفير…';
+          (async () => {
+            try { const key = await deriveKey(String(fd.get('pin') || ''), b64d(data.salt), blobIter(data)); const obj = await unseal(key, data); closeModal(); apply(obj); }
+            catch (err) { btn.disabled = false; btn.textContent = 'حفظ'; bad(form, 'pin', 'الرمز غلط'); }
+          })();
+          return false;
+        });
       };
       r.onerror = () => { toast('ما قدرنا نقرأ الملف'); t.value = ''; };
       r.readAsText(file);
     }
   });
   window.addEventListener('hashchange', route);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkReminders(); tick(); if (cur === 'home') render(); } });
-  window.addEventListener('storage', e => { if (e.key === KEY) { try { S = normalize(JSON.parse(e.newValue)); applyTheme(); render(); } catch (err) { /* ignore */ } } });
+  let hiddenAt = 0, lastActive = Date.now();
+  ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); if (L.key && !L.locked && S.settings.autoLock === 0) lockNow(); return; }
+    if (L.key && !L.locked && hiddenAt && Date.now() - hiddenAt >= S.settings.autoLock * 60000) lockNow();
+    hiddenAt = 0; lastActive = Date.now();
+    checkReminders(); tick(); if (cur === 'home' && booted && !L.locked) render();
+  });
+  setInterval(() => { if (L.key && !L.locked && S.settings.autoLock > 0 && document.visibilityState === 'visible' && Date.now() - lastActive >= S.settings.autoLock * 60000) lockNow(); }, 10000);
+  window.addEventListener('storage', async e => {
+    if (e.key !== KEY || !booted || !e.newValue) return;
+    try {
+      const raw = JSON.parse(e.newValue);
+      if (isSealed(raw)) {
+        if (!L.key) { L.salt = b64d(raw.salt); L.iter = blobIter(raw); L.kind = raw.kind === 'text' ? 'text' : 'num'; L.needKey = true; showLock(); return; }
+        try { S = normalize(await unseal(L.key, raw)); } catch (err) { L.key = null; L.needKey = true; showLock(); return; }
+      } else { L.key = null; S = normalize(raw); }
+      applyTheme(); if (!L.locked) render();
+    } catch (err) { /* ignore */ }
+  });
+
+  /* ================= lock screen ================= */
+  const GUARD_FREE = 5;
+  const guardGet = () => { try { const g = JSON.parse(localStorage.getItem(GKEY)); return g && typeof g === 'object' ? { f: nIn(g.f, 0, 1e6, 0), u: nIn(g.u, 0, 1e15, 0) } : { f: 0, u: 0 }; } catch (e) { return { f: 0, u: 0 }; } };
+  const guardSet = g => { try { localStorage.setItem(GKEY, JSON.stringify(g)); } catch (e) { /* ignore */ } };
+  const waitText = ms => { const s = Math.ceil(ms / 1000); return s >= 60 ? `${Math.ceil(s / 60)} د` : `${s} ث`; };
+  let guardTimer = null;
+  const paintGuard = () => {
+    const g = guardGet(), err = $('#lockErr'), btn = $('#lockBtn'), left = g.u - Date.now();
+    clearTimeout(guardTimer);
+    if (left > 0) {
+      err.textContent = `محاولات كثيرة غلط. جرّب بعد ${waitText(left)}.`;
+      btn.disabled = true; $('#lockPin').disabled = true;
+      guardTimer = setTimeout(paintGuard, 1000);
+    } else {
+      btn.disabled = false; $('#lockPin').disabled = false;
+      if (err.dataset.cooldown === '1') { err.textContent = ''; err.dataset.cooldown = ''; }
+    }
+    if (left > 0) err.dataset.cooldown = '1';
+  };
+  const setInert = on => ['.app', '#tabbar', '#toasts', '#modal', '#sheet'].forEach(sel => { const el = $(sel); if (el) { el.inert = on; if (on) el.setAttribute('aria-hidden', 'true'); else el.removeAttribute('aria-hidden'); } });
+  const showLock = () => {
+    L.locked = true;
+    closeModal(); closeSheet();
+    const lk = $('#lock');
+    lk.hidden = false; setInert(true); document.body.classList.add('is-locked');
+    const pin = $('#lockPin'); pin.value = ''; pin.inputMode = L.kind === 'text' ? 'text' : 'numeric';
+    $('#lockErr').textContent = ''; $('#lockForgotBox').hidden = true; $('#lockWipe').dataset.armed = ''; $('#lockWipe').textContent = 'امسح كل البيانات وابدأ من جديد';
+    paintGuard();
+    if (matchMedia('(hover: hover)').matches) setTimeout(() => { if (!pin.disabled) pin.focus(); }, 50);
+  };
+  const hideLock = () => { L.locked = false; $('#lock').hidden = true; setInert(false); document.body.classList.remove('is-locked'); lastActive = Date.now(); };
+  const lockNow = () => { if (!L.key || L.locked) return; showLock(); };
+  $('#lockForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const g = guardGet(); if (g.u > Date.now()) { paintGuard(); return; }
+    const pinEl = $('#lockPin'), pin = pinEl.value, btn = $('#lockBtn'), err = $('#lockErr');
+    if (!pin) { pinEl.focus(); return; }
+    btn.disabled = true; btn.textContent = 'جاري التحقق…'; err.textContent = '';
+    try {
+      await saveChain;
+      const raw = readRaw();
+      let data;
+      if (isSealed(raw)) {
+        const salt = b64d(raw.salt), iter = blobIter(raw);
+        const key = await deriveKey(pin, salt, iter);
+        data = await unseal(key, raw);
+        Object.assign(L, { key, salt, iter, kind: raw.kind === 'text' ? 'text' : 'num', needKey: false });
+      } else { data = raw; L.needKey = false; }
+      guardSet({ f: 0, u: 0 });
+      S = normalize(data);
+      hideLock();
+      if (!booted) start(); else { applyTheme(); render(); }
+    } catch (ex) {
+      g.f += 1;
+      if (g.f >= GUARD_FREE) g.u = Date.now() + Math.min(15 * 60000, 30000 * 2 ** (g.f - GUARD_FREE));
+      guardSet(g);
+      pinEl.value = '';
+      err.textContent = g.f < GUARD_FREE ? `الرمز غلط. باقي لك ${GUARD_FREE - g.f} ${GUARD_FREE - g.f > 2 ? 'محاولات' : GUARD_FREE - g.f === 2 ? 'محاولتين' : 'محاولة'} قبل الانتظار.` : '';
+      pinEl.closest('.lock-card').classList.remove('shake'); void pinEl.offsetWidth; pinEl.closest('.lock-card').classList.add('shake');
+      paintGuard();
+      if (!pinEl.disabled) pinEl.focus();
+    } finally { btn.textContent = 'فتح'; if (guardGet().u <= Date.now()) btn.disabled = false; }
+  });
+  $('#lockForgot').addEventListener('click', () => { $('#lockForgotBox').hidden = !$('#lockForgotBox').hidden; });
+  $('#lockWipe').addEventListener('click', e => {
+    const b = e.currentTarget;
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'متأكد؟ كل شي بينمسح. اضغط مرة ثانية'; return; }
+    try { [KEY, TKEY, GKEY, THEME_KEY].forEach(k => localStorage.removeItem(k)); } catch (ex) { /* ignore */ }
+    location.reload();
+  });
+
+  /* ================= lock code: set, change, remove ================= */
+  const pinRules = (kind, pin) => {
+    const p = pinNorm(pin);
+    if (kind === 'num') { if (!/^\d{4,12}$/.test(p)) return 'الرمز لازم يكون من 4 إلى 12 رقم'; if (/^(\d)\1+$/.test(p) || '01234567890'.includes(p) || '09876543210'.includes(p)) return 'الرمز سهل مرة، اختر أرقام ما تمشي بالترتيب'; }
+    else if (p.length < 6 || p.length > 64) return 'كلمة المرور لازم تكون 6 أحرف على الأقل';
+    return '';
+  };
+  const lockModal = mode => {
+    if (!canCrypto) { toast('هذا المتصفح ما يدعم التشفير هنا'); return; }
+    const title = { setup: 'قفل التطبيق', change: 'تغيير الرمز', off: 'إلغاء القفل' }[mode];
+    const cur = mode !== 'setup' ? `<label class="field"><span>الرمز الحالي</span><input name="old" type="password" inputmode="${L.kind === 'text' ? 'text' : 'numeric'}" autocomplete="current-password" maxlength="64"></label>` : '';
+    const fresh = mode !== 'off' ? `
+      <div class="field"><span>نوع الرمز</span><div class="seg full" role="radiogroup"><label><input type="radio" name="kind" value="num" ${L.kind !== 'text' ? 'checked' : ''}><span>أرقام</span></label><label><input type="radio" name="kind" value="text" ${L.kind === 'text' ? 'checked' : ''}><span>كلمة مرور</span></label></div></div>
+      <label class="field"><span>${mode === 'change' ? 'الرمز الجديد' : 'الرمز'}</span><input name="pin" type="password" inputmode="${L.kind === 'text' ? 'text' : 'numeric'}" autocomplete="new-password" maxlength="64"></label>
+      <label class="field"><span>أكّد الرمز</span><input name="pin2" type="password" inputmode="${L.kind === 'text' ? 'text' : 'numeric'}" autocomplete="new-password" maxlength="64"></label>
+      <p class="hint">${I('shield', 'sm')}الأفضل 6 أرقام أو أكثر. لو نسيت الرمز ما فيه طريقة ترجع البيانات.</p>` : `<p class="hint">${I('lock', 'sm')}بعد الإلغاء بتنحفظ بياناتك بدون تشفير في هذا الجهاز.</p>`;
+    openModal(title, `<form id="mform" data-form="modal" novalidate autocomplete="off">${cur}${fresh}${actions(false)}</form>`, (fd, form) => {
+      const kind = fd.get('kind') === 'text' ? 'text' : 'num', pin = String(fd.get('pin') || ''), pin2 = String(fd.get('pin2') || ''), old = String(fd.get('old') || '');
+      if (mode !== 'setup' && !old) return bad(form, 'old', 'اكتب الرمز الحالي');
+      if (mode !== 'off') {
+        const msg = pinRules(kind, pin); if (msg) return bad(form, 'pin', msg);
+        if (pinNorm(pin) !== pinNorm(pin2)) return bad(form, 'pin2', 'الرمزين مو متطابقين');
+      }
+      const btn = form.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = mode === 'off' ? 'جاري التحقق…' : 'جاري التشفير…';
+      (async () => {
+        try {
+          if (mode !== 'setup') {
+            await saveChain;
+            const raw = readRaw();
+            if (!isSealed(raw)) throw new Error('state');
+            try { await unseal(await deriveKey(old, b64d(raw.salt), blobIter(raw)), raw); }
+            catch (ex) { btn.disabled = false; btn.textContent = 'حفظ'; bad(form, 'old', 'الرمز الحالي غلط'); return; }
+          }
+          if (mode === 'off') { L.key = null; L.salt = null; }
+          else {
+            const salt = crypto.getRandomValues(new Uint8Array(16));
+            const key = await deriveKey(pin, salt, KDF_ITER);
+            Object.assign(L, { key, salt, iter: KDF_ITER, kind });
+            if (mode === 'setup') S.settings.privateNotif = true;
+          }
+          save(); await saveChain;
+          closeModal(); render();
+          toast(mode === 'setup' ? 'تفعّل القفل وتشفّرت بياناتك' : mode === 'change' ? 'تغيّر الرمز' : 'ألغينا القفل');
+        } catch (ex) { btn.disabled = false; btn.textContent = 'حفظ'; toast('صار خطأ، جرّب مرة ثانية'); }
+      })();
+      return false;
+    });
+  };
 
   /* ================= first run examples ================= */
   const seed = () => {
@@ -1196,12 +1455,20 @@
     S.seeded = true; S.examples = true;
     save();
   };
-  if (!S.seeded) seed();
-
   /* ================= boot ================= */
-  applyTheme();
-  route();
-  checkReminders();
-  setInterval(checkReminders, 20000);
-  if (T.running) tick();
+  const start = () => {
+    if (booted) return;
+    booted = true;
+    if (!S.seeded) seed();
+    applyTheme();
+    route();
+    checkReminders();
+    setInterval(checkReminders, 20000);
+    if (T.running) tick();
+  };
+  if (sealedAtBoot) {
+    L.salt = b64d(sealedAtBoot.salt); L.iter = blobIter(sealedAtBoot); L.kind = sealedAtBoot.kind === 'text' ? 'text' : 'num';
+    if (!canCrypto) { $('#lockErr').textContent = 'هذا المتصفح ما يدعم فك التشفير. افتح التطبيق من رابطه في سفاري أو كروم.'; }
+    showLock();
+  } else start();
 }
