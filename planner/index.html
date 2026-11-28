@@ -2,6 +2,9 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="format-detection" content="telephone=no">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>منجز</title>
   <meta name="description" content="لوحة يومية لمهامك ودراستك وعاداتك ومصاريفك، مع تذكيرات على جوالك.">
@@ -13,19 +16,8 @@
   <meta name="apple-mobile-web-app-title" content="منجز">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#f2f1ee">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&family=Readex+Pro:wght@300;400;500;600;700&display=swap">
   <link rel="stylesheet" href="app.css">
-  <script>
-    // Pick the theme before the first paint so the page never flashes the wrong one.
-    (function () {
-      var t = "auto";
-      try { t = (JSON.parse(localStorage.getItem("munjez:v1")) || {}).settings.theme || "auto"; } catch (e) {}
-      var dark = t === "dark" || (t !== "light" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-    })();
-  </script>
+  <script src="theme.js"></script>
 </head>
 <body>
   <div class="bg" aria-hidden="true"></div>
@@ -48,6 +40,7 @@
         </div>
         <div class="top-a">
           <a id="timerPill" class="pill" href="#study" hidden></a>
+          <button class="icon-btn glass" id="lockTopBtn" data-act="lockNow" aria-label="اقفل التطبيق" hidden><svg class="ic"><use href="#i-lock"/></svg></button>
           <button class="icon-btn glass" id="bellBtn" data-act="goNotify" aria-label="التنبيهات"></button>
           <button class="icon-btn glass" id="themeBtn" data-act="themeToggle" aria-label="تبديل الوضع الليلي والنهاري"></button>
           <button class="btn primary" id="addBtn" data-act="add"></button>
@@ -77,12 +70,30 @@
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
+  <div class="lock" id="lock" hidden>
+    <form class="lock-card glass" id="lockForm" autocomplete="off" novalidate>
+      <div class="lock-ic"><svg class="ic"><use href="#i-lock"/></svg></div>
+      <h2>منجز مقفل</h2>
+      <p>اكتب رمز القفل عشان تفتح بياناتك</p>
+      <input id="lockPin" class="inp lock-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" aria-label="رمز القفل" placeholder="••••••">
+      <button class="btn primary block lg" id="lockBtn" type="submit">فتح</button>
+      <p class="lock-err" id="lockErr" role="alert"></p>
+      <button type="button" class="lock-link" id="lockForgot">نسيت الرمز؟</button>
+      <div class="lock-forgot" id="lockForgotBox" hidden>
+        <p>بياناتك مشفّرة بالرمز، وما فيه أي طريقة ترجعها بدونه. تقدر تمسح كل شي وتبدأ من جديد، أو ترجع نسخة احتياطية بعدها.</p>
+        <button type="button" class="btn ghost danger block" id="lockWipe">امسح كل البيانات وابدأ من جديد</button>
+      </div>
+    </form>
+  </div>
+
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
       <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0" style="stop-color:var(--accent-2)"/>
         <stop offset="1" style="stop-color:var(--accent)"/>
       </linearGradient>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10.5" rx="3"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2.5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="m8.8 12 2.2 2.2 4.3-4.4"/></symbol>
       <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/></symbol>
       <symbol id="i-tasks" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
       <symbol id="i-log" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16.5" rx="3"/><path d="M9 4.5V3h6v1.5M9 10h6M9 13.5h6M9 17h3.5"/></symbol>
