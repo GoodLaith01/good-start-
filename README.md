@@ -128,7 +128,7 @@ Liking, commenting and posting still happen on the platform itself — use the
 ## Munjez (منجز): daily planner
 
 `planner/` is a separate Arabic dashboard for study, work and personal life.
-Once GitHub Pages is on, it's at `…/good-start-/planner/`.
+Open it at https://goodlaith01.github.io/good-start-/planner/
 
 - **Home:** today's progress ring, today's tasks, upcoming reminders, habits,
   this week's time chart, important dates, focus time and this month's spending.
