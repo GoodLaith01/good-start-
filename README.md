@@ -124,3 +124,22 @@ feeds):
 
 Liking, commenting and posting still happen on the platform itself — use the
 **Open ↗** buttons for that.
+
+## Munjez (منجز): daily planner
+
+`planner/` is a separate Arabic dashboard for study, work and personal life.
+Once GitHub Pages is on, it's at `…/good-start-/planner/`.
+
+- **Home:** today's progress ring, today's tasks, upcoming reminders, habits,
+  this week's time chart, important dates, focus time and this month's spending.
+- **Tasks:** study / work / personal, priority, date, time, reminder, repeat
+  (daily, Sunday to Thursday, weekly, monthly), search and filters, undo.
+- **Work log, study timer (Pomodoro) with exam countdowns, habits with streaks,
+  notes, and expenses with a monthly budget.**
+- **Day and night** glass themes (follows the device, or pick one).
+- **Phone notifications:** turn them on in Settings. On iPhone, add the site to
+  the Home Screen from Safari first (iOS 16.4 or later). They arrive while the
+  app is open or in the background. For reminders that arrive even when it's
+  fully closed, **Settings → Add to calendar** exports every reminder to the
+  phone's own calendar with its alert.
+- Everything is stored on the device only. Settings has backup and restore.
