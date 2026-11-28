@@ -964,7 +964,7 @@
     const t = S.settings.theme;
     const dark = t === 'dark' || (t !== 'light' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#080a13' : '#eceff8';
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#07080b' : '#f2f1ee';
   };
   if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: dark)'); const on = () => { if (S.settings.theme === 'auto') { applyTheme(); paintChrome(); } }; mq.addEventListener ? mq.addEventListener('change', on) : mq.addListener(on); }
 
