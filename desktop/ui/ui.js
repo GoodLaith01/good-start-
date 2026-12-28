@@ -84,8 +84,10 @@ function render(state) {
   const root = document.documentElement;
   root.dataset.theme = state.theme;
   root.dataset.platform = state.platform;
+  showWallpaper(state);
   for (const [name, value] of Object.entries(state.sizes)) root.style.setProperty(`--${name}`, `${value}px`);
   document.body.classList.toggle("fullscreen", state.fullscreen);
+  document.body.classList.toggle("locked", state.overlay === "lock");
   document.body.classList.toggle("ready", true);
 
   let total = 0;
@@ -141,7 +143,7 @@ function render(state) {
   moveThumb();
 
   // The rail lights the button for what's on screen.
-  const lit = { shortcuts: "#help", settings: "#settings" }[state.overlay] || (state.overlay ? null : "#rail-home");
+  const lit = { shortcuts: "#help", settings: "#settings", pin: "#settings" }[state.overlay] || (state.overlay ? null : "#rail-home");
   for (const btn of document.querySelectorAll(".rail-btn")) btn.classList.toggle("lit", lit !== null && btn.matches(lit));
   $("#accounts").classList.toggle("lit", state.overlay === "accounts");
 
@@ -166,6 +168,7 @@ function render(state) {
   $("#google-login").textContent = yt ? "Keep watching here" : `Go to ${googleName} login`;
   $("#google-browser").textContent = yt ? "Watch YouTube in Chrome instead" : `Use ${googleName} in my browser instead`;
   showOverlay("google", state.overlay === "google");
+  renderPin(state);
   renderSettings(state);
 
   if (first) renderKeys(state.platform);
@@ -197,7 +200,62 @@ function replay(el) {
 
 // ---------- Settings ----------
 
+// Loads the picture first, then fades it in slowly over the old one, so
+// changing the wallpaper or going to night never flashes.
+let scene = "";
+async function showWallpaper({ wallpaper, theme }) {
+  const name = `${wallpaper}-${theme}`;
+  if (name === scene) return;
+  const first = !scene;
+  scene = name;
+  const src = `scenes/${name}.svg`;
+  const img = new Image();
+  img.src = src;
+  await img.decode().catch(() => {});
+  if (name !== scene) return; // another one was chosen meanwhile
+  const layer = document.createElement("i");
+  layer.style.backgroundImage = `url("${src}")`;
+  const old = [...$("#backdrop").children];
+  $("#backdrop").append(layer);
+  if (!first && !calm.matches) {
+    await layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease" }).finished.catch(() => {});
+  }
+  for (const el of old) el.remove();
+}
+
+const WALLPAPER_NAMES = {
+  valley: "Valley", ocean: "Ocean", dunes: "Desert", forest: "Forest",
+  aurora: "Aurora", city: "City", silk: "Silk", calm: "Calm",
+};
+
+function renderWallpapers(state) {
+  const box = $("#wallpapers");
+  if (!box.children.length) {
+    for (const key of state.wallpapers) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "wallpaper";
+      btn.dataset.key = key;
+      btn.setAttribute("role", "radio");
+      const img = document.createElement("img");
+      img.alt = "";
+      btn.append(img, WALLPAPER_NAMES[key]);
+      btn.addEventListener("click", () => window.hub.setWallpaper(key));
+      box.append(btn);
+    }
+  }
+  // The little pictures are only drawn while Settings is open.
+  if (state.overlay !== "settings") return;
+  for (const btn of box.children) {
+    const src = `scenes/${btn.dataset.key}-${state.theme}.svg`;
+    const img = $("img", btn);
+    if (img.getAttribute("src") !== src) img.src = src;
+    btn.setAttribute("aria-checked", String(btn.dataset.key === state.wallpaper));
+  }
+}
+
 function renderSettings(state) {
+  renderWallpapers(state);
   for (const input of document.querySelectorAll("[data-setting]")) {
     input.checked = state.settings[input.dataset.setting];
   }
@@ -246,6 +304,77 @@ function makeColumn(key, name) {
   });
   return li;
 }
+
+// ---------- PIN lock ----------
+
+function renderPin(state) {
+  const { on, lockAfter } = state.pin;
+  $("#pin-status").textContent = on
+    ? "Locks when the app starts, closes to the tray, or Windows locks."
+    : "Keeps other people on this computer out of your feeds.";
+  $("#pin-toggle").textContent = on ? "Turn off" : "Set a PIN";
+  $("#lock-after-row").hidden = !on;
+  $("#lock-after").value = String(lockAfter);
+  $("#lock").title = on ? "Lock (Ctrl+Shift+K)" : "Set a PIN lock (Ctrl+Shift+K)";
+
+  $("#pin-title").textContent = on ? "Turn off the PIN lock" : "Set a PIN";
+  $("#pin-lead").textContent = on ? "Type your PIN to turn it off." : "4 to 12 numbers. If you forget it, you sign in to your sites again.";
+  $("#pin-again").hidden = on;
+  $("#pin-save").textContent = on ? "Turn off" : "Turn on";
+  for (const name of ["pin", "lock"]) {
+    const open = state.overlay === name;
+    if (open && $(`#${name}-panel`).hidden) resetPin($(`#${name}-panel`));
+    showOverlay(name, open);
+  }
+  tickPinWait();
+}
+
+function resetPin(panel) {
+  for (const box of panel.querySelectorAll(".pin-box")) box.value = "";
+  $(".pin-note", panel).textContent = "";
+}
+
+async function sendPin(panel, action, pin) {
+  const { ok, error } = await window.hub.pin(action, pin);
+  resetPin(panel);
+  if (ok) return;
+  if (error) $(".pin-note", panel).textContent = error;
+  replay($(".pin-box", panel));
+  $(".pin-box", panel).classList.add("wrong");
+  $(".pin-box", panel).focus();
+  tickPinWait();
+}
+
+// After too many wrong tries: "Try again in 28s".
+let pinWaiting = false;
+function tickPinWait() {
+  const left = Math.ceil((current.pin.waitUntil - Date.now()) / 1000);
+  if (left <= 0 && !pinWaiting) return;
+  pinWaiting = left > 0;
+  for (const note of document.querySelectorAll(".pin-note")) {
+    note.textContent = pinWaiting ? `Too many tries. Try again in ${left > 90 ? `${Math.ceil(left / 60)} min` : `${left}s`}` : "";
+  }
+}
+setInterval(() => current && tickPinWait(), 1000);
+
+$("#pin-panel form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pin = $("#pin-new").value;
+  if (current.pin.on) return sendPin($("#pin-panel"), "remove", pin);
+  const note = $("#pin-panel .pin-note");
+  if (!/^\d{4,12}$/.test(pin)) note.textContent = "Use 4 to 12 numbers";
+  else if (pin !== $("#pin-again").value) note.textContent = "The two PINs don't match";
+  else sendPin($("#pin-panel"), "set", pin);
+});
+$("#lock-panel form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  sendPin($("#lock-panel"), "unlock", $("#lock-pin").value);
+});
+$("#lock-forgot").addEventListener("click", () => window.hub.pin("forgot"));
+$("#pin-cancel").addEventListener("click", () => window.hub.overlay("settings"));
+$("#pin-toggle").addEventListener("click", () => window.hub.overlay("pin"));
+$("#lock-after").addEventListener("change", (e) => window.hub.setLockAfter(Number(e.target.value)));
+$("#lock").addEventListener("click", () => window.hub.lock());
 
 // ---------- Resizing columns ----------
 
@@ -357,7 +486,8 @@ function showOverlay(name, open) {
   const el = $(`#${name}-panel`);
   if (el.hidden === !open) return;
   el.hidden = !open;
-  if (open) requestAnimationFrame(() => $(".sheet-actions .primary", el)?.focus());
+  if (open) $(".sheet", el).scrollTop = 0;
+  if (open) requestAnimationFrame(() => $(".pin-box, .sheet-actions .primary", el)?.focus({ preventScroll: true }));
 }
 
 function renderKeys(platform) {
@@ -378,6 +508,7 @@ function renderKeys(platform) {
     [[mod, "0"], "Actual size"],
     [[mod, "Shift", "L"], "Day / night"],
     [[mod, "Shift", "A"], "Accounts"],
+    [[mod, "Shift", "K"], "Lock"],
     [[mod, ","], "Settings"],
     [["F11"], "Full screen"],
     [[mod, "/"], "This list"],
@@ -511,7 +642,7 @@ $("#notifications").addEventListener("change", (e) => window.hub.setNotification
 // Clicking the dim area around a panel closes it.
 for (const el of document.querySelectorAll(".overlay")) {
   el.addEventListener("click", (e) => {
-    if (e.target !== el) return;
+    if (e.target !== el || el.id === "lock-panel") return;
     if (el.id === "accounts-panel") window.hub.welcomed();
     else window.hub.overlay(null);
   });

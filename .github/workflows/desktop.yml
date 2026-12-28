@@ -19,11 +19,11 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -32,13 +32,24 @@ jobs:
       - name: Build installer and portable app
         run: npx electron-builder --win nsis portable --publish never
 
-      - uses: actions/upload-artifact@v4
+      # Stops here if the built app lost any of its protections.
+      - name: Check the app is locked down
+        shell: bash
+        run: |
+          npx --no-install electron-fuses read --app "dist/win-unpacked/Social Hub.exe" | tee fuses.txt
+          for want in "RunAsNode is Disabled" "EnableCookieEncryption is Enabled" "EnableNodeCliInspectArguments is Disabled" "EnableEmbeddedAsarIntegrityValidation is Enabled" "OnlyLoadAppFromAsar is Enabled"; do
+            grep -q "$want" fuses.txt || { echo "Missing: $want"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Social-Hub-Windows
           path: desktop/dist/*.exe
 
       - name: Publish download
-        uses: softprops/action-gh-release@v2
+        # Automatic update PRs are only built; they never replace the download.
+        if: github.actor != 'dependabot[bot]'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: desktop-latest
           target_commitish: ${{ github.sha }}

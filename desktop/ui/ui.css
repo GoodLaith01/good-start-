@@ -97,10 +97,10 @@ body.ready .rail { animation: slide-in .7s var(--ease) .12s backwards; }
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: url("scenes/day.svg") center / cover no-repeat, var(--bg);
+  background: var(--bg);
   animation: scene-in 1.2s var(--ease) backwards;
 }
-:root[data-theme="night"] .backdrop { background-image: url("scenes/night.svg"); }
+.backdrop i { position: absolute; inset: 0; background: center / cover no-repeat; }
 /* A soft darkening at the edges keeps white text readable on the bright sky. */
 .backdrop::after {
   content: "";
@@ -825,3 +825,73 @@ label:active > input:checked + .switch::after { transform: translateX(13px); }
 .ring.trying { animation: ring-spin 1s linear infinite; }
 .ring.trying .ring-left { stroke-dasharray: .25 .75; stroke-dashoffset: 0 !important; transition: none; }
 @keyframes ring-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+/* ---------- PIN lock ---------- */
+
+body.locked :is(.tabs, .accounts-btn, .muted-chip, .rail, .pane, .toast) { visibility: hidden; }
+.pin-sheet { width: min(380px, 100%); }
+.pin-box {
+  display: block;
+  width: 220px;
+  margin: 0 auto 10px;
+  padding: 11px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--text);
+  font: 600 18px/1.3 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 3px;
+  text-align: center;
+  user-select: text;
+}
+.pin-box::placeholder { color: var(--faint); font-size: 14px; letter-spacing: 0; }
+.pin-box[hidden] { display: none; }
+.pin-box.wrong { animation: shake .4s var(--ease); }
+@keyframes shake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+.pin-note { min-height: 1.4em; margin: 0 0 14px; color: #ffb3b3; font-size: 13px; font-weight: 600; }
+.switch-row.plain { cursor: default; }
+.switch-row[hidden] { display: none; }
+.switch-row select {
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.switch-row select option { background: #2a2420; color: #fff; }
+.shackle { transition: transform .35s var(--spring); }
+#lock:hover .shackle { transform: translateY(2px); }
+
+/* ---------- Wallpapers ---------- */
+
+.wallpapers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 22px; }
+.wallpaper {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wallpaper img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+  transition: transform .3s var(--spring), box-shadow .25s var(--ease);
+}
+.wallpaper:hover img { transform: translateY(-2px) scale(1.03); }
+.wallpaper[aria-checked="true"] { color: var(--text); }
+.wallpaper[aria-checked="true"] img { box-shadow: 0 0 0 2px var(--card-solid), 0 0 0 4px var(--accent-solid); }
+
+.sheet { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+/* The lock screen shows the wallpaper clearly. */
+#lock-panel { background: rgba(0, 0, 0, .12); backdrop-filter: none; }

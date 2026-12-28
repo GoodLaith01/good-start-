@@ -1,0 +1,14 @@
+# Once a month, opens one pull request that updates the browser engine and other
+# parts of the desktop app, and one for the build steps.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule: { interval: monthly }
+    groups:
+      desktop: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }

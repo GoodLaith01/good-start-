@@ -19,5 +19,9 @@ contextBridge.exposeInMainWorld("hub", {
   googleHelp: (action) => ipcRenderer.send("google-help", action),
   onState: (fn) => ipcRenderer.on("state", (_e, state) => fn(state)),
   onToast: (fn) => ipcRenderer.on("toast", (_e, text, done) => fn(text, done)),
+  setWallpaper: (name) => ipcRenderer.send("set-wallpaper", name),
+  lock: () => ipcRenderer.send("lock"),
+  setLockAfter: (minutes) => ipcRenderer.send("set-lock-after", minutes),
+  pin: (action, pin) => ipcRenderer.invoke("pin", action, pin),
   ready: () => ipcRenderer.send("ready"),
 });

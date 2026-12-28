@@ -64,9 +64,18 @@ follow. You log in once in each and it stays logged in.
   window (alerts keep coming, sound turns off), open it when you sign in to
   your computer, and reopen each site where you left off. Drag the space
   between two columns to make one wider; double-click it to even them out.
+- **Wallpapers:** eight pictures in Settings, each with a day and a night
+  version in soft colours. They fade in slowly and never flash. The app goes
+  dark from 6 PM to 6 AM (you can turn that off).
+- **Security:** set a **PIN lock** in Settings. The app then locks when it
+  starts, when you close it to the tray, when Windows locks, and when you're
+  away. Logins are saved encrypted with your Windows account. A column only
+  shows its own site and sign-in pages; other links open in your browser. The
+  PIN keeps other people at your computer out; it can't stop a virus running
+  on it.
 - **Keyboard:** Ctrl+1–4 switch views, Ctrl+Tab next view, Alt+←/→ back and
   forward, Ctrl+R reload, Ctrl+M sound, Ctrl+Shift+M mute everything,
-  Ctrl+Shift+L day/night, Ctrl+, settings. Ctrl+/ shows them all.
+  Ctrl+Shift+L day/night, Ctrl+Shift+K lock, Ctrl+, settings. Ctrl+/ shows them all.
 - Log in with your username/email/phone and password. Google blocks
   "Continue with Google" inside desktop apps (it says "This browser or app may
   not be secure"), so the app stops before that page and shows other ways to
