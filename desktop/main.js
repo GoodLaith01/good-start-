@@ -52,10 +52,10 @@ const KEYS = Object.keys(SITES);
 
 // Layout sizes in pixels, shared with the window's toolbar (ui/ui.js).
 // `rail` is the glass column of buttons down the left side.
-const SIZES = { toolbar: 60, rail: 64, head: 44, headGap: 8, gap: 12, radius: 18 };
+const SIZES = { toolbar: 60, rail: 64, head: 44, headGap: 8, gap: 18, radius: 18 };
 
-// Pictures behind the glass, each with a day and a night version (ui/scenes/).
-const WALLPAPERS = ["valley", "ocean", "dunes", "forest", "aurora", "city", "silk", "calm"];
+// Moving pictures behind the glass (ui/wallpaper.js), with stills in ui/scenes/.
+const WALLPAPERS = ["aurora", "ocean", "clouds", "desert", "galaxy", "liquid", "forest", "rain"];
 
 // Window colors per theme, so the title bar and first paint match the page.
 const THEME_COLORS = {
@@ -183,7 +183,8 @@ const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 const state = {
   mode: "all", // "all" or one site key
   theme: "day",
-  wallpaper: "valley",
+  wallpaper: "aurora",
+  motion: true, // the wallpaper moves
   autoNight: true, // night in the evening, day in the morning
   autoLast: null, // what the clock last chose, so your own choice holds until it changes
   muted: { tiktok: false, instagram: true, x: true, youtube: false },
@@ -219,7 +220,7 @@ function loadSettings() {
       if (typeof saved.muted?.[key] === "boolean") state.muted[key] = saved.muted[key];
       if (typeof saved.zoom?.[key] === "number") state.zoom[key] = clampZoom(saved.zoom[key]);
     }
-    for (const name of ["notifications", "welcomed", "muteAll", "background", "startup", "restore", "trayHinted", "loginsEncrypted", "autoNight"]) {
+    for (const name of ["notifications", "welcomed", "muteAll", "background", "startup", "restore", "trayHinted", "loginsEncrypted", "autoNight", "motion"]) {
       if (typeof saved[name] === "boolean") state[name] = saved[name];
     }
     // Keep your saved order; sites added in a newer version go at the end.
@@ -728,7 +729,7 @@ function sendState() {
     order: state.order,
     hidden: state.hidden,
     allCount: allKeys().length,
-    settings: { background: state.background, startup: state.startup, restore: state.restore, autoNight: state.autoNight },
+    settings: { background: state.background, startup: state.startup, restore: state.restore, autoNight: state.autoNight, motion: state.motion },
     overlay: locked ? "lock" : overlay,
     pin: { on: !!state.pin, lockAfter: state.lockAfter, waitUntil: state.pinWaitUntil },
     googleSite: googleKey,
@@ -937,7 +938,7 @@ function applyStartup() {
 }
 
 function setSetting(name, value) {
-  if (!["background", "startup", "restore", "autoNight"].includes(name) || typeof value !== "boolean") return;
+  if (!["background", "startup", "restore", "autoNight", "motion"].includes(name) || typeof value !== "boolean") return;
   state[name] = value;
   if (name === "startup") applyStartup();
   if (name === "autoNight") {

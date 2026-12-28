@@ -64,9 +64,11 @@ follow. You log in once in each and it stays logged in.
   window (alerts keep coming, sound turns off), open it when you sign in to
   your computer, and reopen each site where you left off. Drag the space
   between two columns to make one wider; double-click it to even them out.
-- **Wallpapers:** eight pictures in Settings, each with a day and a night
-  version in soft colours. They fade in slowly and never flash. The app goes
-  dark from 6 PM to 6 AM (you can turn that off).
+- **Moving wallpapers:** Aurora, Ocean, Clouds, Desert, Galaxy, Liquid, Forest
+  and Rain, chosen in Settings. They move slowly, blend from day to night and
+  never flash. You can stop the movement, and a PC that can't keep up gets
+  lighter or still pictures by itself. The app goes dark from 6 PM to 6 AM
+  (you can turn that off).
 - **Security:** set a **PIN lock** in Settings. The app then locks when it
   starts, when you close it to the tray, when Windows locks, and when you're
   away. Logins are saved encrypted with your Windows account. A column only

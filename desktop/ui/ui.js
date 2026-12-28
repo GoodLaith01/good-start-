@@ -200,32 +200,109 @@ function replay(el) {
 
 // ---------- Settings ----------
 
-// Loads the picture first, then fades it in slowly over the old one, so
-// changing the wallpaper or going to night never flashes.
-let scene = "";
-async function showWallpaper({ wallpaper, theme }) {
-  const name = `${wallpaper}-${theme}`;
-  if (name === scene) return;
-  const first = !scene;
-  scene = name;
-  const src = `scenes/${name}.svg`;
+const painter = new Wallpaper($("#scene"));
+const scene = {
+  name: "", night: 0, target: 0,
+  clock: 20, // seconds of movement so far
+  scale: 0.6, // drawn smaller than the window and stretched: soft, and light on the PC
+  last: 0, slow: 0, frames: 0, running: false, moving: false, tooSlow: false,
+};
+
+function showWallpaper(state) {
+  if (!painter.gl) return showStill(`${state.wallpaper}-${state.theme}`);
+  const first = !scene.name;
+  scene.target = state.theme === "night" ? 1 : 0;
+  if (first || calm.matches) scene.night = scene.target;
+  scene.moving = state.settings.motion && !state.fullscreen && !calm.matches && !scene.tooSlow;
+  if (first) {
+    scene.name = state.wallpaper;
+    sizeScene();
+  } else if (scene.name !== state.wallpaper) {
+    // Keep a picture of the old wallpaper on top and fade it away.
+    const old = $("#scene-old");
+    old.width = painter.canvas.width;
+    old.height = painter.canvas.height;
+    painter.draw(scene.name, scene.clock, scene.night);
+    old.getContext("2d").drawImage(painter.canvas, 0, 0);
+    scene.name = state.wallpaper;
+    painter.draw(scene.name, scene.clock, scene.night);
+    for (const fade of old.getAnimations()) fade.cancel();
+    if (!calm.matches) old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1200, easing: "ease" });
+  }
+  startScene();
+}
+
+function sizeScene() {
+  painter.canvas.width = Math.max(2, Math.round(innerWidth * scene.scale));
+  painter.canvas.height = Math.max(2, Math.round(innerHeight * scene.scale));
+  painter.draw(scene.name, scene.clock, scene.night);
+}
+
+function startScene() {
+  if (scene.running) return;
+  scene.running = true;
+  scene.last = performance.now();
+  requestAnimationFrame(stepScene);
+}
+
+// About 30 pictures a second while moving; nothing at all while still.
+function stepScene(now) {
+  const gap = now - scene.last;
+  if (gap < 30) return requestAnimationFrame(stepScene);
+  scene.last = now;
+  const dt = Math.min(gap, 100) / 1000;
+  if (scene.moving) scene.clock += dt;
+  // Day to night takes about two seconds.
+  const left = scene.target - scene.night;
+  scene.night += Math.sign(left) * Math.min(Math.abs(left), dt / 2);
+  painter.draw(scene.name, scene.clock, scene.night);
+  if (scene.moving) easeOff(gap);
+  if (scene.moving || scene.night !== scene.target) requestAnimationFrame(stepScene);
+  else scene.running = false;
+}
+
+// If the PC can't keep up, draw smaller, and in the end stand still.
+function easeOff(gap) {
+  if (gap > 500) return; // the window was hidden
+  scene.slow += gap;
+  if (++scene.frames < 45) return;
+  const average = scene.slow / scene.frames;
+  scene.slow = scene.frames = 0;
+  if (average < 60) return;
+  if (scene.scale > 0.3) {
+    scene.scale *= 0.7;
+    sizeScene();
+  } else {
+    scene.tooSlow = true;
+    scene.moving = false;
+  }
+}
+
+// For PCs without a usable graphics card: the same scenes as still pictures.
+// Each loads first and then fades in over the old one, so nothing flashes.
+async function showStill(name) {
+  const box = $("#still");
+  if (name === box.dataset.name) return;
+  const first = !box.dataset.name;
+  box.dataset.name = name;
+  const src = `scenes/${name}.webp`;
   const img = new Image();
   img.src = src;
   await img.decode().catch(() => {});
-  if (name !== scene) return; // another one was chosen meanwhile
+  if (name !== box.dataset.name) return; // another one was chosen meanwhile
   const layer = document.createElement("i");
   layer.style.backgroundImage = `url("${src}")`;
-  const old = [...$("#backdrop").children];
-  $("#backdrop").append(layer);
+  const old = [...box.children];
+  box.append(layer);
   if (!first && !calm.matches) {
-    await layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease" }).finished.catch(() => {});
+    await layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1200, easing: "ease" }).finished.catch(() => {});
   }
   for (const el of old) el.remove();
 }
 
 const WALLPAPER_NAMES = {
-  valley: "Valley", ocean: "Ocean", dunes: "Desert", forest: "Forest",
-  aurora: "Aurora", city: "City", silk: "Silk", calm: "Calm",
+  aurora: "Aurora", ocean: "Ocean", clouds: "Clouds", desert: "Desert",
+  galaxy: "Galaxy", liquid: "Liquid", forest: "Forest", rain: "Rain",
 };
 
 function renderWallpapers(state) {
@@ -247,7 +324,7 @@ function renderWallpapers(state) {
   // The little pictures are only drawn while Settings is open.
   if (state.overlay !== "settings") return;
   for (const btn of box.children) {
-    const src = `scenes/${btn.dataset.key}-${state.theme}.svg`;
+    const src = `scenes/${btn.dataset.key}-${state.theme}.webp`;
     const img = $("img", btn);
     if (img.getAttribute("src") !== src) img.src = src;
     btn.setAttribute("aria-checked", String(btn.dataset.key === state.wallpaper));
@@ -659,4 +736,5 @@ window.hub.ready();
 window.addEventListener("resize", () => {
   window.hub.ready();
   moveThumb();
+  if (scene.name) sizeScene();
 });

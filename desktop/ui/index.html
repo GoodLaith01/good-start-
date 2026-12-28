@@ -8,7 +8,7 @@
 </head>
 <body>
   <!-- Background behind the glass: your chosen wallpaper, in its day or night version. -->
-  <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+  <div class="backdrop" aria-hidden="true"><div id="still"></div><canvas id="scene"></canvas><canvas id="scene-old"></canvas></div>
 
   <header class="toolbar">
     <div class="brand">
@@ -172,6 +172,13 @@
 
       <h2 class="sheet-section">Wallpaper</h2>
       <div class="wallpapers" id="wallpapers" role="radiogroup" aria-label="Wallpaper"></div>
+      <div class="switches">
+        <label class="switch-row">
+          <span><strong>Moving wallpaper</strong><small>Slow, gentle movement. It rests while a video plays full screen.</small></span>
+          <input type="checkbox" data-setting="motion" role="switch">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </div>
 
       <h2 class="sheet-section">Columns in the All view</h2>
       <ul class="column-list" id="column-list"></ul>
@@ -335,6 +342,7 @@
     <symbol id="icon-frozen" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   </svg>
 
+  <script src="wallpaper.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>
