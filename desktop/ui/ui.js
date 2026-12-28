@@ -9,6 +9,7 @@ const columnTemplate = $("#column-template");
 const panes = {};
 const accounts = {};
 let current = null;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 // ---------- Messages shown when a site can't be shown ----------
 
@@ -40,7 +41,9 @@ function makePane(key, name) {
   $(".pane-name", el).textContent = name;
   el.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-action]");
-    if (btn) window.hub.pane(key, btn.dataset.action);
+    if (!btn) return;
+    play(btn);
+    window.hub.pane(key, btn.dataset.action);
   });
   panesEl.appendChild(el);
   return el;
@@ -65,6 +68,9 @@ function makeAccount(key, name) {
 }
 
 function setCount(el, n) {
+  const before = Number(el.dataset.n || 0);
+  el.dataset.n = String(n);
+  if (n > before) play(el);
   el.hidden = !n;
   el.textContent = n > 99 ? "99+" : String(n);
 }
@@ -95,6 +101,7 @@ function render(state) {
     el.style.width = `${p.width}px`;
     el.classList.toggle("active", state.active === p.key);
     el.classList.toggle("loading", p.loading);
+    if (p.loading) $('[data-action="reload"]', el).classList.add("spinning");
     el.classList.toggle("muted", p.muted);
     el.classList.toggle("painted", p.painted && !p.error);
     setCount($(".count", el), p.unread);
@@ -109,11 +116,13 @@ function render(state) {
     const tab = $(`.tab[data-mode="${p.key}"]`);
     setCount($(".count", tab), p.unread);
     tab.classList.toggle("connected", p.connected);
-    $(`.accounts-btn i[data-key="${p.key}"]`).classList.toggle("on", p.connected);
+    const dot = $(`.accounts-btn i[data-key="${p.key}"]`);
+    if (!first && p.connected && !dot.classList.contains("on")) play(dot);
+    dot.classList.toggle("on", p.connected);
 
     const acc = accounts[p.key] || (accounts[p.key] = makeAccount(p.key, p.name));
     acc.classList.toggle("connected", p.connected);
-    $(".account-status", acc).textContent = p.connected ? "Connected" : "Not connected";
+    $(".account-status span", acc).textContent = p.connected ? "Connected" : "Not connected";
     const btn = $(".account-btn", acc);
     btn.textContent = p.connected ? "Sign out" : "Connect";
     btn.className = `account-btn ${p.connected ? "ghost" : "primary"}`;
@@ -155,6 +164,7 @@ function render(state) {
   $("#google-steps").hidden = yt;
   $("#google-title").textContent = yt ? "Watch without signing in" : "Use another way to sign in";
   $("#google-login").textContent = yt ? "Keep watching here" : `Go to ${googleName} login`;
+  $("#google-browser").textContent = yt ? "Watch YouTube in Chrome instead" : `Use ${googleName} in my browser instead`;
   showOverlay("google", state.overlay === "google");
   renderSettings(state);
 
@@ -169,6 +179,13 @@ function moveThumb() {
   thumb.style.width = `${tab.offsetWidth}px`;
   thumb.style.transform = `translateX(${tab.offsetLeft}px)`;
   thumb.classList.add("placed");
+}
+
+// Plays a control's short click animation (the .play rules in ui.css).
+function play(el) {
+  el.classList.remove("play");
+  void el.getBoundingClientRect();
+  el.classList.add("play");
 }
 
 // Plays an element's entrance animation again.
@@ -189,7 +206,15 @@ function renderSettings(state) {
   // Rebuild only when the order changes, so focus stays put while toggling.
   if (list.dataset.order !== state.order.join()) {
     list.dataset.order = state.order.join();
+    const before = new Map([...list.children].map((li) => [li.dataset.key, li.offsetTop]));
     list.replaceChildren(...state.order.map((key) => makeColumn(key, names[key])));
+    // Rows glide from where they were to their new place.
+    for (const li of list.children) {
+      const moved = (before.get(li.dataset.key) ?? li.offsetTop) - li.offsetTop;
+      if (!moved || calm.matches) continue;
+      li.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }],
+        { duration: 420, easing: "cubic-bezier(.34, 1.56, .64, 1)" });
+    }
   }
   state.order.forEach((key, i) => {
     const li = $(`.column[data-key="${key}"]`, list);
@@ -314,6 +339,14 @@ function renderProblem(el, p) {
 function tickRetry(box) {
   const note = $(".problem-note", box);
   const at = Number(box.dataset.retryAt);
+  // The ring around the icon empties as the next try gets closer.
+  if (box.dataset.ringFor !== box.dataset.retryAt) {
+    box.dataset.ringFor = box.dataset.retryAt;
+    box.dataset.wait = String(Math.max(1000, at - Date.now()));
+  }
+  const left = at ? Math.min(1, Math.max(0, (at - Date.now()) / Number(box.dataset.wait))) : 0;
+  $(".ring-left", box).style.strokeDashoffset = String(1 - left);
+  $(".ring", box).classList.toggle("trying", box.dataset.loading === "true");
   if (box.dataset.loading === "true") note.textContent = "Trying again…";
   else if (at) note.textContent = `Trying again in ${Math.max(1, Math.ceil((at - Date.now()) / 1000))}s`;
   else note.textContent = "";
@@ -424,9 +457,11 @@ function trayIcon(dot) {
 // ---------- Toasts ----------
 
 let toastTimer;
-function showToast(text) {
+function showToast(text, done) {
   const el = $("#toast");
-  el.textContent = text;
+  $("#toast-text").textContent = text;
+  el.classList.toggle("done", !!done);
+  if (done) play(el);
   el.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
@@ -436,7 +471,17 @@ function showToast(text) {
 
 $(".tabs").addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
-  if (tab) window.hub.setMode(tab.dataset.mode);
+  if (!tab) return;
+  play(tab);
+  window.hub.setMode(tab.dataset.mode);
+});
+
+for (const btn of document.querySelectorAll(".rail-btn")) btn.addEventListener("click", () => play(btn));
+
+// The reload arrow finishes its turn before it stops.
+panesEl.addEventListener("animationiteration", (e) => {
+  if (e.animationName !== "spin" || e.target.closest(".pane")?.classList.contains("loading")) return;
+  e.target.closest("button")?.classList.remove("spinning");
 });
 
 $("#theme").addEventListener("click", () => {

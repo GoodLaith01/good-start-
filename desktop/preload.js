@@ -18,6 +18,6 @@ contextBridge.exposeInMainWorld("hub", {
   resetWidths: () => ipcRenderer.send("reset-widths"),
   googleHelp: (action) => ipcRenderer.send("google-help", action),
   onState: (fn) => ipcRenderer.on("state", (_e, state) => fn(state)),
-  onToast: (fn) => ipcRenderer.on("toast", (_e, text) => fn(text)),
+  onToast: (fn) => ipcRenderer.on("toast", (_e, text, done) => fn(text, done)),
   ready: () => ipcRenderer.send("ready"),
 });
