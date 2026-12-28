@@ -522,7 +522,7 @@ async function checkAccount(key) {
   const was = live[key].connected;
   live[key].connected = connected;
   if (connected !== was) {
-    if (connected && win) toast(`${SITES[key].name} connected`);
+    if (connected && win) toast(`${SITES[key].name} connected`, true);
     sendState();
   }
 }
@@ -683,8 +683,9 @@ function sendState() {
   });
 }
 
-function toast(text) {
-  win?.webContents.send("toast", text);
+// `done` adds a tick, for something that worked.
+function toast(text, done = false) {
+  win?.webContents.send("toast", text, done);
 }
 
 // ---------- Ad blocker (YouTube) ----------
@@ -911,7 +912,7 @@ function paneAction(key, action) {
     case "copy-link":
       if (/^https?:\/\//.test(wc.getURL())) {
         clipboard.writeText(wc.getURL());
-        toast("Link copied");
+        toast("Link copied", true);
       }
       break;
     case "menu":
@@ -959,7 +960,7 @@ function openInChrome(url) {
   }
   try {
     spawn(chrome, ["--new-window", url], { detached: true, stdio: "ignore" }).unref();
-    toast("Opened in Chrome");
+    toast("Opened in Chrome", true);
   } catch {
     shell.openExternal(url);
   }
@@ -1021,7 +1022,7 @@ async function signOut(key) {
   live[key].unread = 0;
   await checkAccount(key);
   views[key].webContents.loadURL(SITES[key].home);
-  toast(`Signed out of ${name}`);
+  toast(`Signed out of ${name}`, true);
 }
 
 function showPaneMenu(key) {
