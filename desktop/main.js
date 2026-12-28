@@ -9,9 +9,11 @@
 const {
   app, BrowserWindow, WebContentsView, ipcMain, shell, session, Menu, dialog,
   nativeImage, screen, clipboard, Tray, Notification, nativeTheme, net,
+  powerMonitor, safeStorage,
 } = require("electron");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { ElectronBlocker } = require("@ghostery/adblocker-electron");
 
@@ -50,7 +52,10 @@ const KEYS = Object.keys(SITES);
 
 // Layout sizes in pixels, shared with the window's toolbar (ui/ui.js).
 // `rail` is the glass column of buttons down the left side.
-const SIZES = { toolbar: 60, rail: 64, head: 44, headGap: 8, gap: 12, radius: 18 };
+const SIZES = { toolbar: 60, rail: 64, head: 44, headGap: 8, gap: 18, radius: 18 };
+
+// Moving pictures behind the glass (ui/wallpaper.js), with stills in ui/scenes/.
+const WALLPAPERS = ["aurora", "ocean", "clouds", "desert", "galaxy", "liquid", "forest", "rain"];
 
 // Window colors per theme, so the title bar and first paint match the page.
 const THEME_COLORS = {
@@ -61,8 +66,27 @@ const THEME_COLORS = {
 // Sign-in pages a site may open in a pop-up (e.g. "Log in with Apple").
 const LOGIN_HOSTS = [
   "tiktok.com", "instagram.com", "x.com", "twitter.com",
-  "facebook.com", "appleid.apple.com", "login.live.com",
+  "facebook.com", "meta.com", "appleid.apple.com", "login.live.com",
 ];
+
+// A column or sign-in pop-up only ever shows its own site and the sign-in
+// pages above, over a secure connection. Google finishes a YouTube sign-in on
+// a page for your country, such as accounts.google.com.om.
+function mayShow(key, url) {
+  if (url === "about:blank") return true;
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== "https:") return false;
+    if (key === "youtube" && (hostMatches(url, ["google.com"]) || /^accounts\.google\.(com?\.)?[a-z]{2}$/.test(hostname))) return true;
+    return hostMatches(url, [...SITES[key].hosts, ...LOGIN_HOSTS]);
+  } catch {
+    return false;
+  }
+}
+
+function openInBrowser(url) {
+  if (!locked && /^https?:\/\//.test(url)) shell.openExternal(url);
+}
 
 // Google refuses sign-in inside any app that isn't a full browser and shows
 // "This browser or app may not be secure". Instead of letting you hit that
@@ -159,6 +183,10 @@ const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 const state = {
   mode: "all", // "all" or one site key
   theme: "day",
+  wallpaper: "aurora",
+  motion: true, // the wallpaper moves
+  autoNight: true, // night in the evening, day in the morning
+  autoLast: null, // what the clock last chose, so your own choice holds until it changes
   muted: { tiktok: false, instagram: true, x: true, youtube: false },
   zoom: { tiktok: 1, instagram: 1, x: 1, youtube: 1 },
   notifications: true,
@@ -174,6 +202,11 @@ const state = {
   lastUrl: {},
   trayHinted: false,
   bounds: null,
+  pin: null, // the PIN lock: a salted hash, never the PIN itself
+  lockAfter: 15, // minutes without touching the computer
+  pinFails: 0,
+  pinWaitUntil: 0,
+  loginsEncrypted: false, // logins from older versions have been saved again, encrypted
 };
 
 function loadSettings() {
@@ -181,11 +214,13 @@ function loadSettings() {
     const saved = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
     if (saved.mode === "all" || KEYS.includes(saved.mode)) state.mode = saved.mode;
     if (saved.theme === "day" || saved.theme === "night") state.theme = saved.theme;
+    if (WALLPAPERS.includes(saved.wallpaper)) state.wallpaper = saved.wallpaper;
+    if (saved.autoLast === "day" || saved.autoLast === "night") state.autoLast = saved.autoLast;
     for (const key of KEYS) {
       if (typeof saved.muted?.[key] === "boolean") state.muted[key] = saved.muted[key];
       if (typeof saved.zoom?.[key] === "number") state.zoom[key] = clampZoom(saved.zoom[key]);
     }
-    for (const name of ["notifications", "welcomed", "muteAll", "background", "startup", "restore", "trayHinted"]) {
+    for (const name of ["notifications", "welcomed", "muteAll", "background", "startup", "restore", "trayHinted", "loginsEncrypted", "autoNight", "motion"]) {
       if (typeof saved[name] === "boolean") state[name] = saved[name];
     }
     // Keep your saved order; sites added in a newer version go at the end.
@@ -200,6 +235,10 @@ function loadSettings() {
         state.lastUrl[key] = saved.lastUrl[key];
       }
     }
+    if (typeof saved.pin === "string") state.pin = saved.pin;
+    if (LOCK_AFTER.includes(saved.lockAfter)) state.lockAfter = saved.lockAfter;
+    if (Number.isInteger(saved.pinFails)) state.pinFails = saved.pinFails;
+    if (Number.isFinite(saved.pinWaitUntil)) state.pinWaitUntil = Math.min(saved.pinWaitUntil, Date.now() + MAX_PIN_WAIT);
     if (KEYS.every((k) => state.hidden[k])) state.hidden[KEYS[0]] = false;
     if (saved.bounds && onScreen(saved.bounds)) state.bounds = saved.bounds;
   } catch {}
@@ -252,11 +291,12 @@ let win;
 const views = {};
 let fullscreenKey = null; // a site playing a video full screen
 let madeFullScreen = false; // the app went full screen for that video
-let overlay = null; // "accounts", "shortcuts", "settings" or "google" while a panel covers the window
+let overlay = null; // "accounts", "shortcuts", "settings", "pin" or "google" while a panel covers the window
 let googleKey = null; // the site whose "Continue with Google" was stopped
 let activeKey = null; // the site you last clicked or typed in
 let laidOut = ""; // window size the sites were last placed for
 let online = true;
+let locked = false; // the PIN screen is up
 
 function allKeys() {
   return state.order.filter((key) => !state.hidden[key]);
@@ -314,6 +354,7 @@ function createWindow() {
 
   if (!state.welcomed) overlay = "accounts";
   for (const key of KEYS) createSiteView(key);
+  if (app.isPackaged) state.loginsEncrypted = true;
 
   for (const event of ["resize", "resized", "maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"]) {
     win.on(event, layout);
@@ -325,6 +366,7 @@ function createWindow() {
       e.preventDefault();
       if (win.isFullScreen()) win.setFullScreen(false);
       win.hide();
+      lock();
       if (!state.trayHinted && Notification.isSupported()) {
         state.trayHinted = true;
         new Notification({
@@ -364,9 +406,12 @@ function createSiteView(key) {
   // Only what watching needs: full-screen video, copying links and (if you
   // allow it) the site's own desktop notifications.
   const allowed = new Set(["fullscreen", "clipboard-sanitized-write"]);
-  const permits = (permission) => allowed.has(permission) || (permission === "notifications" && state.notifications);
-  ses.setPermissionRequestHandler((_wc, permission, done) => done(permits(permission)));
-  ses.setPermissionCheckHandler((_wc, permission) => permits(permission));
+  // Only the site itself may ask, not other pages embedded in it, and alerts
+  // stay hidden behind the PIN screen.
+  const permits = (permission, from) => permission === "fullscreen" || (hostMatches(from, site.hosts)
+    && (allowed.has(permission) || (permission === "notifications" && state.notifications && !locked)));
+  ses.setPermissionRequestHandler((_wc, permission, done, details) => done(permits(permission, details.requestingUrl)));
+  ses.setPermissionCheckHandler((_wc, permission, origin) => permits(permission, origin));
 
   // Google is pickier than YouTube about which browsers may sign in, so
   // YouTube's sign-in pages are asked for as Firefox. If Google still says
@@ -414,7 +459,7 @@ function createSiteView(key) {
       openIn(target, url);
       return { action: "deny" };
     }
-    if (hostMatches(url, LOGIN_HOSTS)) {
+    if (hostMatches(url, LOGIN_HOSTS) && mayShow(key, url)) {
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
@@ -427,8 +472,20 @@ function createSiteView(key) {
         },
       };
     }
-    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    openInBrowser(url);
     return { action: "deny" };
+  });
+  // A sign-in pop-up always shows the real address in its title, so you can
+  // see whose page you're typing your password on.
+  wc.on("did-create-window", (child) => {
+    const showAddress = () => {
+      try {
+        child.setTitle(`${new URL(child.webContents.getURL()).host} - Social Hub sign-in`);
+      } catch {}
+    };
+    child.on("page-title-updated", (e) => e.preventDefault());
+    child.webContents.on("did-navigate", showAddress);
+    child.webContents.setWindowOpenHandler(({ url }) => (openInBrowser(url), { action: "deny" }));
   });
 
   // A video played full screen covers the whole screen, not just the window.
@@ -509,7 +566,28 @@ function createSiteView(key) {
   wc.on("did-navigate", (_e, url) => remember(url));
   wc.on("did-navigate-in-page", (_e, url, isMainFrame) => isMainFrame && remember(url));
 
+  // Sign-in cookies saved by versions before 1.5 were plain text on disk.
+  if (app.isPackaged && !state.loginsEncrypted) ready = Promise.all([ready, resaveLogins(ses)]);
+
   ready.then(() => wc.loadURL((state.restore && state.lastUrl[key]) || site.home));
+}
+
+// Saving a cookie again writes it encrypted; the login itself stays the same.
+async function resaveLogins(ses) {
+  try {
+    for (const c of await ses.cookies.get({})) {
+      if (!c.httpOnly) continue;
+      const host = c.domain.replace(/^\./, "");
+      await ses.cookies.set({
+        url: `http${c.secure ? "s" : ""}://${host}${c.path}`,
+        name: c.name, value: c.value, path: c.path,
+        ...(c.hostOnly ? {} : { domain: c.domain }),
+        secure: c.secure, httpOnly: true, sameSite: c.sameSite,
+        ...(c.session ? {} : { expirationDate: c.expirationDate }),
+      }).catch(() => {});
+    }
+    await ses.cookies.flushStore();
+  } catch {}
 }
 
 async function checkAccount(key) {
@@ -534,6 +612,7 @@ function setActive(key) {
 }
 
 function openIn(key, url) {
+  if (locked) return;
   if (state.mode !== "all" && state.mode !== key) state.mode = key;
   overlay = null;
   activeKey = key;
@@ -623,10 +702,10 @@ function layout() {
       if (visible) view.setBounds({ x: rect.x, y: rect.bodyTop, width: rect.width, height: rect.bodyHeight });
       view.setBorderRadius(SIZES.radius);
     }
-    const drawable = live[key].painted && !live[key].error && (!overlay || fullscreenKey);
+    const drawable = live[key].painted && !live[key].error && !locked && (!overlay || fullscreenKey);
     view.setVisible(visible && drawable);
     // Closing to the tray silences everything.
-    view.webContents.setAudioMuted(state.muted[key] || state.muteAll || !visible || !win.isVisible());
+    view.webContents.setAudioMuted(state.muted[key] || state.muteAll || locked || !visible || !win.isVisible());
   }
   sendState();
 }
@@ -642,14 +721,17 @@ function sendState() {
     platform: process.platform,
     mode: state.mode,
     theme: state.theme,
+    wallpaper: state.wallpaper,
+    wallpapers: WALLPAPERS,
     notifications: state.notifications,
     welcomed: state.welcomed,
     muteAll: state.muteAll,
     order: state.order,
     hidden: state.hidden,
     allCount: allKeys().length,
-    settings: { background: state.background, startup: state.startup, restore: state.restore },
-    overlay,
+    settings: { background: state.background, startup: state.startup, restore: state.restore, autoNight: state.autoNight, motion: state.motion },
+    overlay: locked ? "lock" : overlay,
+    pin: { on: !!state.pin, lockAfter: state.lockAfter, waitUntil: state.pinWaitUntil },
     googleSite: googleKey,
     online,
     active: state.mode === "all" ? activeKey : null,
@@ -685,7 +767,7 @@ function sendState() {
 
 // `done` adds a tick, for something that worked.
 function toast(text, done = false) {
-  win?.webContents.send("toast", text, done);
+  if (!locked) win?.webContents.send("toast", text, done);
 }
 
 // ---------- Ad blocker (YouTube) ----------
@@ -748,6 +830,18 @@ function setTheme(theme) {
   for (const key of KEYS) views[key].setBackgroundColor(colors.bg);
   saveSettings();
   sendState();
+}
+
+// Night from 6 PM to 6 AM, easier on the eyes. If you switch by hand, your
+// choice stays until the next morning or evening.
+function followClock() {
+  if (!state.autoNight) return;
+  const hour = new Date().getHours();
+  const wanted = hour >= 18 || hour < 6 ? "night" : "day";
+  if (wanted === state.autoLast) return;
+  state.autoLast = wanted;
+  if (wanted !== state.theme) setTheme(wanted);
+  else saveSettings();
 }
 
 function setMode(mode) {
@@ -844,9 +938,13 @@ function applyStartup() {
 }
 
 function setSetting(name, value) {
-  if (!["background", "startup", "restore"].includes(name) || typeof value !== "boolean") return;
+  if (!["background", "startup", "restore", "autoNight", "motion"].includes(name) || typeof value !== "boolean") return;
   state[name] = value;
   if (name === "startup") applyStartup();
+  if (name === "autoNight") {
+    state.autoLast = null;
+    followClock();
+  }
   if (name === "background") value ? createTray() : (tray?.destroy(), (tray = null));
   saveSettings();
   sendState();
@@ -1016,13 +1114,84 @@ async function signOut(key) {
     detail: `This removes your ${name} login from this app only. Your account and other devices aren't affected.`,
   });
   if (response !== 0) return;
+  await forgetLogin(key);
+  toast(`Signed out of ${name}`, true);
+}
+
+// Removes everything a site keeps on this computer: login, history and files.
+async function forgetLogin(key) {
   const ses = session.fromPartition(`persist:${key}`);
   await ses.clearStorageData();
   await ses.clearCache();
+  delete state.lastUrl[key];
+  saveSettings();
   live[key].unread = 0;
   await checkAccount(key);
   views[key].webContents.loadURL(SITES[key].home);
-  toast(`Signed out of ${name}`, true);
+}
+
+// ---------- PIN lock ----------
+
+// Keeps other people who use this computer out of your feeds. It locks when
+// the app starts, when you close it to the tray, when Windows locks, and after
+// a while without touching the computer.
+const LOCK_AFTER = [5, 15, 60];
+const MAX_PIN_WAIT = 15 * 60 * 1000;
+const goodPin = (pin) => typeof pin === "string" && /^\d{4,12}$/.test(pin);
+const hashPin = (pin, salt) => crypto.scryptSync(pin, salt, 32, { N: 2 ** 15, maxmem: 64 * 1024 * 1024 });
+
+function savePin(pin) {
+  const salt = crypto.randomBytes(16);
+  const text = `${salt.toString("hex")}:${hashPin(pin, salt).toString("hex")}`;
+  // Windows encrypts it again with your Windows account where it can.
+  state.pin = safeStorage.isEncryptionAvailable() ? `enc:${safeStorage.encryptString(text).toString("base64")}` : text;
+}
+
+function pinMatches(pin) {
+  try {
+    const text = state.pin.startsWith("enc:") ? safeStorage.decryptString(Buffer.from(state.pin.slice(4), "base64")) : state.pin;
+    const [salt, hash] = text.split(":").map((part) => Buffer.from(part, "hex"));
+    return goodPin(pin) && crypto.timingSafeEqual(hash, hashPin(pin, salt));
+  } catch {
+    return false; // unreadable: stay locked; "Forgot PIN" still works
+  }
+}
+
+// Five tries, then a wait that doubles each time, also after a restart.
+function tryPin(pin) {
+  if (Date.now() < state.pinWaitUntil) return { ok: false };
+  const ok = pinMatches(pin);
+  state.pinFails = ok ? 0 : state.pinFails + 1;
+  state.pinWaitUntil = state.pinFails >= 5 ? Date.now() + Math.min(MAX_PIN_WAIT, 30000 * 2 ** (state.pinFails - 5)) : 0;
+  writeSettings();
+  sendState();
+  return { ok, error: ok ? "" : "That PIN isn't right" };
+}
+
+function lock() {
+  if (!state.pin || locked) return;
+  locked = true;
+  if (fullscreenKey) views[fullscreenKey].webContents.executeJavaScript("document.exitFullscreen()").catch(() => {});
+  fullscreenKey = null;
+  for (const child of win?.getChildWindows() || []) child.close();
+  layout();
+  // Keys must go to the PIN box, not to the site hidden behind it.
+  win?.webContents.focus();
+}
+
+function unlock() {
+  locked = false;
+  layout();
+}
+
+function watchForLock() {
+  powerMonitor.on("lock-screen", lock);
+  powerMonitor.on("suspend", lock);
+  setInterval(() => {
+    // Watching a video counts as being here.
+    const watching = win?.isVisible() && KEYS.some((key) => views[key].webContents.isCurrentlyAudible());
+    if (state.pin && !watching && powerMonitor.getSystemIdleTime() >= state.lockAfter * 60) lock();
+  }, 15000);
 }
 
 function showPaneMenu(key) {
@@ -1100,6 +1269,8 @@ function showContextMenu(key, p) {
 // ---------- Keyboard shortcuts (work wherever you're typing) ----------
 
 function handleShortcut(input, sourceKey) {
+  // While locked nothing works, and nothing you type reaches the sites.
+  if (locked) return sourceKey !== null;
   if (input.type !== "keyDown") return false;
   const mod = input.control || input.meta;
   const k = input.key;
@@ -1134,6 +1305,7 @@ function handleShortcut(input, sourceKey) {
     if (k === "L") return setTheme(state.theme === "night" ? "day" : "night"), true;
     if (k === "A") return setOverlay(overlay === "accounts" ? null : "accounts"), true;
     if (k === "M") return setMuteAll(!state.muteAll), true;
+    if (k === "K") return state.pin ? lock() : setOverlay("pin"), true;
   }
   // Instagram's reels don't move with the arrow keys; make them (unless
   // you're typing, e.g. a comment).
@@ -1164,21 +1336,95 @@ function handleShortcut(input, sourceKey) {
 
 // ---------- Toolbar requests ----------
 
-ipcMain.on("set-mode", (_e, mode) => setMode(mode));
+// Only the app's own toolbar page may send these, never a website, and while
+// the app is locked only the few it needs to draw itself.
+const WHILE_LOCKED = ["ready", "online", "badge"];
+const isToolbar = (e) => !!win && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+function fromToolbar(channel, fn) {
+  ipcMain.on(channel, (e, ...args) => {
+    if (isToolbar(e) && (!locked || WHILE_LOCKED.includes(channel))) fn(e, ...args);
+  });
+}
 
-ipcMain.on("set-theme", (_e, theme) => {
+ipcMain.handle("pin", async (e, action, pin) => {
+  if (!isToolbar(e)) return { ok: false };
+  if (action === "unlock" && locked) {
+    const result = tryPin(pin);
+    if (result.ok) unlock();
+    return result;
+  }
+  if (action === "forgot" && locked) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: "warning",
+      buttons: ["Sign out and remove PIN", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Forgot PIN",
+      message: "Sign out of every site and remove the PIN?",
+      detail: "This removes your logins from this app only. Your accounts are safe, and you can sign in again afterwards.",
+    });
+    if (response !== 0) return { ok: false };
+    // Logins go first, so the app never opens with them still there.
+    for (const key of KEYS) await forgetLogin(key);
+    Object.assign(state, { pin: null, pinFails: 0, pinWaitUntil: 0 });
+    writeSettings();
+    overlay = "accounts";
+    unlock();
+    return { ok: true };
+  }
+  if (locked) return { ok: false };
+  if (action === "set" && !state.pin) {
+    if (!goodPin(pin)) return { ok: false, error: "Use 4 to 12 numbers" };
+    savePin(pin);
+    writeSettings();
+    setOverlay("settings");
+    toast("PIN lock is on", true);
+    return { ok: true };
+  }
+  if (action === "remove" && state.pin) {
+    const result = tryPin(pin);
+    if (result.ok) {
+      state.pin = null;
+      writeSettings();
+      setOverlay("settings");
+      toast("PIN lock is off", true);
+    }
+    return result;
+  }
+  return { ok: false };
+});
+
+fromToolbar("set-wallpaper", (_e, name) => {
+  if (!WALLPAPERS.includes(name)) return;
+  state.wallpaper = name;
+  saveSettings();
+  sendState();
+});
+
+fromToolbar("lock", () => (state.pin ? lock() : setOverlay("pin")));
+
+fromToolbar("set-lock-after", (_e, minutes) => {
+  if (!LOCK_AFTER.includes(minutes)) return;
+  state.lockAfter = minutes;
+  saveSettings();
+  sendState();
+});
+
+fromToolbar("set-mode", (_e, mode) => setMode(mode));
+
+fromToolbar("set-theme", (_e, theme) => {
   if (theme === "day" || theme === "night") setTheme(theme);
 });
 
-ipcMain.on("pane", (_e, key, action) => paneAction(key, action));
+fromToolbar("pane", (_e, key, action) => paneAction(key, action));
 
-ipcMain.on("overlay", (_e, name) => {
-  if (name === null || ["accounts", "shortcuts", "settings"].includes(name)) setOverlay(name);
+fromToolbar("overlay", (_e, name) => {
+  if (name === null || ["accounts", "shortcuts", "settings", "pin"].includes(name)) setOverlay(name);
 });
 
 // From the Google help panel: go to the site's own login page, or open it in
 // the computer's normal browser.
-ipcMain.on("google-help", (_e, action) => {
+fromToolbar("google-help", (_e, action) => {
   const key = googleKey;
   if (!key) return;
   if (action === "login") {
@@ -1192,19 +1438,19 @@ ipcMain.on("google-help", (_e, action) => {
   }
 });
 
-ipcMain.on("welcomed", () => {
+fromToolbar("welcomed", () => {
   state.welcomed = true;
   saveSettings();
   setOverlay(null);
 });
 
-ipcMain.on("set-notifications", (_e, on) => {
+fromToolbar("set-notifications", (_e, on) => {
   state.notifications = !!on;
   saveSettings();
   sendState();
 });
 
-ipcMain.on("online", (_e, isOnline) => {
+fromToolbar("online", (_e, isOnline) => {
   online = !!isOnline;
   // Back online: try any site that couldn't load right away.
   if (online) for (const key of KEYS) if (live[key].error) retry(key);
@@ -1212,7 +1458,7 @@ ipcMain.on("online", (_e, isOnline) => {
 });
 
 // The taskbar icon shows how many new alerts are waiting across all sites.
-ipcMain.on("badge", (_e, count, dataUrl, trayUrl) => {
+fromToolbar("badge", (_e, count, dataUrl, trayUrl) => {
   if (!win || !Number.isInteger(count)) return;
   unreadTotal = count;
   if (typeof trayUrl === "string" && trayUrl.startsWith("data:image/png")) updateTray(nativeImage.createFromDataURL(trayUrl));
@@ -1226,11 +1472,11 @@ ipcMain.on("badge", (_e, count, dataUrl, trayUrl) => {
   }
 });
 
-ipcMain.on("set-setting", (_e, name, value) => setSetting(name, value));
+fromToolbar("set-setting", (_e, name, value) => setSetting(name, value));
 
-ipcMain.on("mute-all", (_e, on) => setMuteAll(!!on));
+fromToolbar("mute-all", (_e, on) => setMuteAll(!!on));
 
-ipcMain.on("set-order", (_e, order) => {
+fromToolbar("set-order", (_e, order) => {
   if (!Array.isArray(order) || order.length !== KEYS.length || !KEYS.every((k) => order.includes(k))) return;
   state.order = order;
   saveSettings();
@@ -1238,7 +1484,7 @@ ipcMain.on("set-order", (_e, order) => {
   updateTray();
 });
 
-ipcMain.on("set-hidden", (_e, key, hide) => {
+fromToolbar("set-hidden", (_e, key, hide) => {
   if (!KEYS.includes(key)) return;
   // The All view always keeps at least one site.
   if (hide && allKeys().length <= 1) return sendState();
@@ -1248,7 +1494,7 @@ ipcMain.on("set-hidden", (_e, key, hide) => {
 });
 
 // Dragging the space between two columns: weights for each shown site.
-ipcMain.on("set-widths", (_e, widths) => {
+fromToolbar("set-widths", (_e, widths) => {
   if (!widths || typeof widths !== "object") return;
   for (const key of KEYS) {
     if (typeof widths[key] === "number" && Number.isFinite(widths[key])) state.widths[key] = clampWidth(widths[key]);
@@ -1257,17 +1503,20 @@ ipcMain.on("set-widths", (_e, widths) => {
   layout();
 });
 
-ipcMain.on("reset-widths", () => {
+fromToolbar("reset-widths", () => {
   for (const key of KEYS) state.widths[key] = 1;
   saveSettings();
   layout();
 });
 
-ipcMain.on("ready", sendState);
+fromToolbar("ready", sendState);
 
 // ---------- Start ----------
 
-if (!app.requestSingleInstanceLock()) {
+// Password-stealing programs start apps with this switch to read their logins.
+const spied = app.isPackaged && ["remote-debugging-port", "remote-debugging-pipe"].some((name) => app.commandLine.hasSwitch(name));
+
+if (spied || !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => showWindow());
@@ -1282,12 +1531,23 @@ if (!app.requestSingleInstanceLock()) {
       const key = siteForSession(contents.session);
       if (!key || (key === "youtube" && !isGoogleRejection(url))) return;
       e.preventDefault();
-      if (contents.getType() === "window") contents.close();
+      if (contents !== views[key]?.webContents) contents.close();
       else if (key === "youtube") contents.loadURL(SITES.youtube.home);
       showGoogleHelp(key);
     };
-    contents.on("will-navigate", (e, url) => stopGoogle(e, url));
-    contents.on("will-redirect", stopGoogle);
+    // Anything outside the site and its sign-in pages opens in your browser,
+    // so a link can't put a look-alike page inside a column.
+    const guard = (e, url, isInPlace, isMainFrame) => {
+      stopGoogle(e, url, isInPlace, isMainFrame);
+      const key = siteForSession(contents.session);
+      if (e.defaultPrevented || isMainFrame === false || !key || mayShow(key, url)) return;
+      e.preventDefault();
+      // A plain http link to the site itself: use the secure address.
+      if (hostMatches(url, SITES[key].hosts) && url.startsWith("http:")) contents.loadURL(url.replace("http:", "https:"));
+      else openInBrowser(url);
+    };
+    contents.on("will-navigate", (e, url) => guard(e, url));
+    contents.on("will-redirect", guard);
     contents.on("did-navigate", (_e, url) => {
       if (!isGoogleRejection(url) || siteForSession(contents.session) !== "youtube") return;
       contents.loadURL(SITES.youtube.home);
@@ -1300,7 +1560,11 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     loadSettings();
     applySiteTheme();
+    locked = !!state.pin;
     createWindow();
+    watchForLock();
+    followClock();
+    setInterval(followClock, 60000);
     if (state.background) createTray();
     applyStartup();
   });

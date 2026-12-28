@@ -7,8 +7,8 @@
   <link rel="stylesheet" href="ui.css">
 </head>
 <body>
-  <!-- Background behind the glass: a valley at golden hour by day, the same valley under stars at night. -->
-  <div class="backdrop" aria-hidden="true"></div>
+  <!-- Background behind the glass: your chosen wallpaper, in its day or night version. -->
+  <div class="backdrop" aria-hidden="true"><div id="still"></div><canvas id="scene"></canvas><canvas id="scene-old"></canvas></div>
 
   <header class="toolbar">
     <div class="brand">
@@ -59,6 +59,10 @@
     <button class="rail-btn" id="settings" type="button" title="Settings (Ctrl+,)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="slide-top" d="M4 7h9.7M18.3 7h1.7"/><path class="slide-low" d="M4 17h1.7M10.3 17h9.7"/><circle class="slide-top" cx="16" cy="7" r="2.3"/><circle class="slide-low" cx="8" cy="17" r="2.3"/></g></svg>
       <span class="sr">Settings</span>
+    </button>
+    <button class="rail-btn" id="lock" type="button" title="Lock (Ctrl+Shift+K)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="shackle" d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="5" y="10.5" width="14" height="10" rx="2.5"/></svg>
+      <span class="sr">Lock</span>
     </button>
     <span class="rail-sep" aria-hidden="true"></span>
     <button class="rail-btn" id="theme" type="button" title="Switch day / night (Ctrl+Shift+L)">
@@ -166,6 +170,16 @@
       <h1 id="settings-title">Settings</h1>
       <p class="sheet-lead">Make Social Hub work the way you like.</p>
 
+      <h2 class="sheet-section">Wallpaper</h2>
+      <div class="wallpapers" id="wallpapers" role="radiogroup" aria-label="Wallpaper"></div>
+      <div class="switches">
+        <label class="switch-row">
+          <span><strong>Moving wallpaper</strong><small>Slow, gentle movement. It rests while a video plays full screen.</small></span>
+          <input type="checkbox" data-setting="motion" role="switch">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </div>
+
       <h2 class="sheet-section">Columns in the All view</h2>
       <ul class="column-list" id="column-list"></ul>
       <p class="hint">Tip: drag the space between two columns to make one wider. Double-click it to even them out.
@@ -173,6 +187,11 @@
 
       <h2 class="sheet-section">Everyday</h2>
       <div class="switches">
+        <label class="switch-row">
+          <span><strong>Night mode in the evening</strong><small>Goes dark from 6 PM to 6 AM, easier on your eyes.</small></span>
+          <input type="checkbox" data-setting="autoNight" role="switch">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
         <label class="switch-row">
           <span><strong>Keep running in the background</strong><small>Closing the window keeps Social Hub in the tray, so alerts still come in. Sound turns off.</small></span>
           <input type="checkbox" data-setting="background" role="switch">
@@ -190,10 +209,51 @@
         </label>
       </div>
 
+      <h2 class="sheet-section">Security</h2>
+      <div class="switches">
+        <div class="switch-row plain">
+          <span><strong>PIN lock</strong><small id="pin-status"></small></span>
+          <button type="button" class="ghost" id="pin-toggle"></button>
+        </div>
+        <label class="switch-row plain" id="lock-after-row">
+          <span><strong>Lock when I'm away</strong><small>After this long without touching the computer.</small></span>
+          <select id="lock-after"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="60">1 hour</option></select>
+        </label>
+      </div>
+
       <div class="sheet-actions">
         <button type="button" class="primary" id="settings-done">Done</button>
       </div>
     </div>
+  </div>
+
+  <!-- Choosing or removing the PIN. -->
+  <div class="overlay" id="pin-panel" hidden>
+    <form class="sheet pin-sheet" role="dialog" aria-modal="true" aria-labelledby="pin-title" autocomplete="off">
+      <span class="sheet-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="5" y="10.5" width="14" height="10" rx="2.5"/></svg></span>
+      <h1 id="pin-title"></h1>
+      <p class="sheet-lead" id="pin-lead"></p>
+      <input class="pin-box" id="pin-new" type="password" inputmode="numeric" maxlength="12" aria-label="PIN" placeholder="PIN">
+      <input class="pin-box" id="pin-again" type="password" inputmode="numeric" maxlength="12" aria-label="PIN again" placeholder="PIN again">
+      <p class="pin-note" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="ghost" id="pin-cancel">Cancel</button>
+        <button type="submit" class="primary" id="pin-save"></button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Covers everything until the right PIN is typed. -->
+  <div class="overlay" id="lock-panel" hidden>
+    <form class="sheet pin-sheet" role="dialog" aria-modal="true" aria-labelledby="lock-title" autocomplete="off">
+      <span class="sheet-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="5" y="10.5" width="14" height="10" rx="2.5"/></svg></span>
+      <h1 id="lock-title">Social Hub is locked</h1>
+      <p class="sheet-lead">Type your PIN to see your feeds.</p>
+      <input class="pin-box" id="lock-pin" type="password" inputmode="numeric" maxlength="12" aria-label="PIN" placeholder="PIN">
+      <p class="pin-note" role="alert"></p>
+      <div class="sheet-actions"><button type="submit" class="primary big">Unlock</button></div>
+      <p class="sheet-foot"><button type="button" class="link" id="lock-forgot">Forgot PIN?</button></p>
+    </form>
   </div>
 
   <!-- Shown instead of Google's "This browser or app may not be secure" page. -->
@@ -282,6 +342,7 @@
     <symbol id="icon-frozen" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   </svg>
 
+  <script src="wallpaper.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

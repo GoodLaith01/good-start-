@@ -1,7 +1,7 @@
 {
   "name": "social-hub",
   "productName": "Social Hub",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "TikTok, Instagram and X side by side, logged in to your own accounts.",
   "author": "GoodLaith01",
   "private": true,
@@ -12,15 +12,15 @@
     "dist": "electron-builder --win nsis portable --publish never"
   },
   "dependencies": {
-    "@ghostery/adblocker-electron": "2.20.1"
+    "@ghostery/adblocker-electron": "2.20.3"
   },
   "devDependencies": {
-    "electron": "33.2.1",
-    "electron-builder": "25.1.8"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
   },
   "overrides": {
-    "@ghostery/adblocker": "2.20.1",
-    "@ghostery/adblocker-electron-preload": "2.20.1"
+    "@ghostery/adblocker": "2.20.3",
+    "@ghostery/adblocker-electron-preload": "2.20.3"
   },
   "build": {
     "appId": "io.github.goodlaith01.socialhub",
@@ -44,6 +44,14 @@
     },
     "portable": {
       "artifactName": "Social-Hub-Portable.exe"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
     }
   }
 }
